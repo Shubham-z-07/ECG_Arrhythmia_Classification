@@ -50,6 +50,12 @@ def main() -> None:
     ):
         raise ValueError("Run final evaluation to generate matching validation and selected-test records.")
 
+    if config.RECORD_BENCHMARK:
+        with config.PATIENT_SPLIT_MANIFEST.open("rb") as manifest:
+            digest = hashlib.file_digest(manifest, "sha256").hexdigest()
+        if digest != selection.get("patient_split_sha256"):
+            raise ValueError("The patient split manifest changed after checkpoint selection.")
+
     signals = np.load(config.X_TEST_RAW_NPY)
     labels = np.load(config.Y_TEST_NPY)
     patients = np.load(config.PATIENT_GROUPS["test"]) if config.RECORD_BENCHMARK else None

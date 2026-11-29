@@ -164,6 +164,15 @@ def model_specs(feature_names: list[str] | None = None) -> list[ModelSpec]:
         context_morphology = tuple(
             feature_names.index(name) for name in CONTEXT_NAMES if not name.startswith("rr_")
         )
+        focused_columns = tuple(
+            index for index, name in enumerate(feature_names) if not (
+                name in CONTEXT_NAMES
+                or name.startswith(("morph_24_48_", "morph_40_72_", "morph_64_104_"))
+                or name in {"spectral_centroid", "spectral_rolloff_85", "spectral_entropy"}
+                or (name.startswith("fdm_") and name.endswith("_energy_fraction"))
+                or (name.startswith("spline_detail_") and name.endswith("_rms"))
+            )
+        )
         for i, spec in enumerate(specs):
             if spec.name == "random_forest":
                 specs[i] = replace(
@@ -180,6 +189,12 @@ def model_specs(feature_names: list[str] | None = None) -> list[ModelSpec]:
                         {"criterion": ["entropy"], "min_samples_leaf": [2],
                          "class_weight": ["balanced_subsample"], "max_samples": [0.85],
                          "drop_columns": [context_morphology]},
+                        {"criterion": ["entropy"], "min_samples_leaf": [2],
+                         "class_weight": ["balanced_subsample"], "max_samples": [0.85],
+                         "patient_weight_power": [0.5]},
+                        {"criterion": ["entropy"], "min_samples_leaf": [3], "max_features": [0.5],
+                         "class_weight": [None], "max_samples": [0.85], "drop_columns": [focused_columns],
+                         "use_template_distances": [False], "patient_weight_power": [0.0, 0.5]},
                     ],
                 )
             elif spec.name == "xgboost":
@@ -204,7 +219,8 @@ def fit_with_optional_weights(
 
 def _fit_candidate(
     spec: ModelSpec, params: dict, x: np.ndarray, y: np.ndarray, *,
-    cross_validation: bool = False, patients: np.ndarray | None = None
+    cross_validation: bool = False, patients: np.ndarray | None = None,
+    fit_distances: np.ndarray | None = None
 ) -> BaseEstimator:
     estimator_params = params.copy()
     if cross_validation and spec.cv_n_estimators is not None:
@@ -212,6 +228,9 @@ def _fit_candidate(
     weight_power = estimator_params.pop("sample_weight_power", 1.0)
     estimator = clone(spec.estimator).set_params(**estimator_params)
     if patients is not None and isinstance(estimator, MorphologyRandomForestClassifier):
+        if fit_distances is not None and estimator.use_template_distances:
+            estimator._fit_forest(x, y, patients, fit_distances)
+            return estimator
         return estimator.fit(x, y, groups=patients)
     return fit_with_optional_weights(estimator, x, y, spec.uses_sample_weight, weight_power)
 
@@ -281,20 +300,35 @@ def select_model(
         splits = grouped_cv_folds(y_train, patients, spec.cv_splits)
     else:
         splits = list(cross_validator.split(x_train, y_train))
-    for params in ParameterGrid(spec.param_grid):
+    grids = list(ParameterGrid(spec.param_grid))
+    fold_distances = [(None, None)] * len(splits)
+    if (
+        patients is not None and spec.tune_class_scores
+        and isinstance(spec.estimator, MorphologyRandomForestClassifier) and any(params.get("use_template_distances", spec.estimator.use_template_distances) for params in grids)
+    ):
+        for index, (fit, tuning) in enumerate(splits):
+            matcher = clone(spec.estimator)
+            fit_distances = matcher._prepare_templates(x_train[fit], y_train[fit], patients[fit])
+            fold_distances[index] = (fit_distances, matcher._query_templates(x_train[tuning]))
+
+    for params in grids:
         fold_scores = []
         oof_scores = np.empty((len(y_train), len(classes))) if spec.tune_class_scores else None
         pooled_predictions = np.empty_like(y_train) if patients is not None else None
-        for train_indices, validation_indices in splits:
+        for (train_indices, validation_indices), (fit_distances, validation_distances) in zip(splits, fold_distances):
             estimator = _fit_candidate(
                 spec, params, x_train[train_indices], y_train[train_indices], cross_validation=True,
                 patients=None if patients is None else patients[train_indices],
+                fit_distances=fit_distances,
             )
             x_fold = x_train[validation_indices]
             if oof_scores is None:
                 predictions = estimator.predict(x_fold)
             else:
-                probabilities = estimator.predict_proba(x_fold)
+                if validation_distances is not None and estimator.use_template_distances:
+                    probabilities = estimator._weighted_scores(x_fold, validation_distances)
+                else:
+                    probabilities = estimator.predict_proba(x_fold)
                 oof_scores[validation_indices] = probabilities
                 predictions = classes[probabilities.argmax(axis=1)]
             if pooled_predictions is not None:

@@ -71,6 +71,10 @@ def rank_validation_candidates() -> pd.DataFrame:
         "random_seed": config.RANDOM_SEED,
     }
     if config.RECORD_BENCHMARK:
+        manifest = json.loads(config.PATIENT_SPLIT_MANIFEST.read_text(encoding="utf-8"))
+        for split, path in config.PATIENT_GROUPS.items():
+            if set(np.load(path)) != set(manifest[split]):
+                raise ValueError(f"The prepared {split} patients differ from the locked manifest.")
         frozen = {}
         for candidate in ranked.itertuples(index=False):
             extension = ".joblib" if candidate.family == "classical" else ".pt"
