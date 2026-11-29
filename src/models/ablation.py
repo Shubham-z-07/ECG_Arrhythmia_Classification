@@ -41,6 +41,8 @@ def run_feature_ablation() -> pd.DataFrame:
             "waveform_only": ~is_context,
             "without_rr_context": ~is_rr,
             "without_qrs_context": ~(is_context & ~is_rr),
+            "without_fourier_bands": ~is_fdm,
+            "without_spline_details": ~is_spline,
             "all_engineered_features": full,
         }
 

@@ -108,22 +108,30 @@ def plot_ablation(results: pd.DataFrame) -> None:
         "without_rr_context": "Without RR features",
         "without_qrs_context": "Without local QRS features",
     }
-    figure, axis = plt.subplots(figsize=(9, 3.2), layout="constrained")
+    metrics = [("macro_f1", "Macro F1")]
+    if {"f1_S", "f1_F"}.issubset(results.columns):
+        metrics.extend([("f1_S", "S beat F1"), ("f1_F", "F beat F1")])
+    figure, axes = plt.subplots(
+        1, len(metrics), figsize=(13, 3.8) if len(metrics) > 1 else (9, 3.2),
+        sharey=True, squeeze=False, layout="constrained",
+    )
     position = np.arange(len(results))
-    scores = results["macro_f1"]
-    reference = results.loc[results["feature_set"] == "all_engineered_features", "macro_f1"].iloc[0]
-    axis.axvline(reference, linestyle="--", label="Full feature set", color="#687286")
-    axis.scatter(scores, position, s=47, color="#226780", zorder=3)
-    for x, y in zip(scores, position):
-        axis.annotate(f"{x:.4f}", (x, y), xytext=(7, 0), textcoords="offset points", va="center")
+    full = results.loc[results["feature_set"].eq("all_engineered_features")].iloc[0]
+    for axis, (metric, label) in zip(axes[0], metrics):
+        scores = results[metric]
+        span = max(scores.max() - scores.min(), 0.02)
+        axis.axvline(full[metric], linestyle="--", color="#687286")
+        axis.scatter(scores, position, s=38, color="#226780", zorder=3)
+        for x, y in zip(scores, position):
+            axis.annotate(f"{x:.4f}", (x, y), xytext=(6, 0), textcoords="offset points", va="center", fontsize=9)
+        axis.set(xlabel=f"Validation {label}", xlim=(scores.min() - span * .12, scores.max() + span * .34))
+        axis.spines[["top", "right", "left"]].set_visible(False)
+        axis.tick_params(axis="y", length=0)
+        axis.grid(axis="x", alpha=.18)
     ticks = [f"{labels[name]} ({count} features)" for name, count in zip(results["feature_set"], results["feature_count"])]
-    axis.set_yticks(position, ticks)
-    axis.invert_yaxis()
-    axis.set(xlabel="Validation macro F1", title="Random Forest feature ablation",
-             xlim=(scores.min() - .004, scores.max() + .012))
-    axis.spines[["top", "right", "left"]].set_visible(False)
-    axis.tick_params(axis="y", length=0)
-    axis.grid(axis="x", alpha=.18)
+    axes[0, 0].set_yticks(position, ticks)
+    axes[0, 0].invert_yaxis()
+    figure.suptitle("Random Forest feature ablation")
     figure.savefig(config.FIGURES_DIR / "random_forest_ablation.png", dpi=150)
     plt.close(figure)
 
