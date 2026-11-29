@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from sklearn.tree import DecisionTreeClassifier
 
-from src.models.classical import ModelSpec, select_model
+from src.models.classical import ModelSpec, select_model, tune_class_score_weights
 
 
 class ClassicalModelSelectionTests(unittest.TestCase):
@@ -27,6 +27,16 @@ class ClassicalModelSelectionTests(unittest.TestCase):
         self.assertTrue(all(row["split"] == "cross_validation" for row in tuning_rows))
         self.assertTrue(all(row["cv_folds"] == 3 for row in tuning_rows))
         self.assertTrue(all("macro_f1_std" in row for row in tuning_rows))
+
+    def test_tune_class_scores_recovers_a_conservatively_scored_minority(self) -> None:
+        labels = np.array([0, 0, 0, 1, 1])
+        classes = np.array([0, 1])
+        scores = np.array([[.95, .05], [.93, .07], [.88, .12], [.6, .4], [.55, .45]])
+        weights, score = tune_class_score_weights(scores, labels, classes)
+        self.assertEqual(weights[0], 1)
+        self.assertGreater(weights[1], 1)
+        self.assertEqual(score, 1)
+        np.testing.assert_array_equal(classes[(weights * scores).argmax(axis=1)], labels)
 
     def test_select_model_rejects_too_few_examples_per_fold(self) -> None:
         spec = ModelSpec(

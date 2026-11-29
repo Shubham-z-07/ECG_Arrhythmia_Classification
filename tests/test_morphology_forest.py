@@ -30,6 +30,19 @@ class MorphologyForestTests(unittest.TestCase):
             joblib.dump(forest, path)
             np.testing.assert_allclose(joblib.load(path).predict_proba(query), probabilities)
 
+    def test_waveform_reranking_keeps_the_same_self_exclusion(self):
+        features = np.r_[np.arange(6), np.arange(10, 16),].astype(np.float32)[:, None]
+        labels = np.repeat([0, 1], 6)
+        forest = MorphologyRandomForestClassifier(
+            (0,), search_columns=(0,), n_neighbors=1, n_estimators=8, random_state=42
+        ).fit(features, labels)
+        coordinates = forest._coordinates(features)
+        training = forest._template_features(coordinates, features, fit_labels=labels)
+        external = forest._template_features(coordinates, features)
+        np.testing.assert_allclose(training[0, :2], [2.5, 2.5])
+        np.testing.assert_allclose(training[0, 6:8], [1, 2])
+        np.testing.assert_allclose(external[0, 6:8], [0, 1])
+
 
 if __name__ == "__main__":
     unittest.main()

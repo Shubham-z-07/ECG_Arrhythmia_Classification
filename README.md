@@ -44,7 +44,9 @@ Each band supplies an energy share, energy in the first 144 ms and the following
 
 ### Morphology-augmented Random Forest
 
-The feature-only Random Forest takes the same 166 columns as the other classical models. The morphology-augmented forest adds 15 distances. An approximate nearest-neighbor query in each class’s k-d tree uses the 32 smoothed waveform coordinates, sampled densely near the beat start and more sparsely later. For each of the five classes, the forest receives the nearest Euclidean distance, the mean distance to five nearby templates, and the nearest distance relative to the best match across classes. Training rows exclude their own template from queries. During cross-validation, each index is built from that fold's fit rows. During validation and test, the index contains only training beats.
+The feature-only Random Forest takes the same 166 columns as the other classical models. The morphology-augmented forest adds 25 template descriptors. It indexes early samples, window means, and observed duration, with duration multiplied by 2.5 to preserve its contribution to Euclidean distance. Approximate search retrieves nearby beats separately for each class. The forest sees each class’s nearest distance, mean distance to five nearby templates, and relative distance to the best match. It also sees the nearest and mean-of-three distances after comparing the retrieved templates over all 32 waveform coordinates. The extra comparison restores later-beat morphology at low search cost.
+
+Each training row is excluded from its own results in both comparisons. Cross-validation builds indices within each fold. The validation and test classifiers query indices built from the training partition. For the augmented forest, a coordinate search tunes one score multiplier per minority class on out-of-fold training probabilities to improve macro F1. The largest class anchors the scale at 1. The selected model multiplies and renormalizes its tree probabilities before choosing a label. The adjusted scores and the original fold-mean scores are recorded in the training audit.
 
 The [feature ablation](reports/tables/random_forest_feature_ablation.csv) holds the feature-only forest settings fixed and measures the legacy baseline, the full representation, and the effect of removing Fourier bands or spline details. It keeps the template-augmented learner out of the ablation so the signal blocks can be evaluated under one estimator.
 
@@ -60,7 +62,7 @@ Macro F1 gives each of the five labels equal weight. Classwise scores help expos
 
 ## Results and artifacts
 
-Run the workflow below to regenerate the benchmark using the current pipeline. Older tracked reports describe the earlier 29-feature protocol until the new run replaces them.
+Run the workflow below to regenerate the benchmark using the current pipeline. The tracked leaderboard and test report will be refreshed when the full-data run completes.
 
 | Artifact | Contents |
 |---|---|

@@ -34,6 +34,7 @@ class ModelSpec:
     uses_sample_weight: bool = False
     cv_splits: int = 3
     cv_n_estimators: int | None = None
+    tune_class_scores: bool = False
 
 
 def load_features() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -52,6 +53,13 @@ def model_specs(feature_names: list[str] | None = None) -> list[ModelSpec]:
     template_columns = tuple(
         index for index, name in enumerate(feature_names) if name.startswith("template_sample_")
     )
+    early_shape_columns = tuple(column for column in template_columns if int(feature_names[column][-3:]) <= 24)
+    window_mean_columns = tuple(
+        index for index, name in enumerate(feature_names)
+        if name.startswith("morph_") and name.endswith("_mean")
+    )
+    duration_column = feature_names.index("observed_duration_s")
+    search_columns = (*early_shape_columns, *window_mean_columns, duration_column)
     forest_grid = [
         {"max_features": ["sqrt"], "min_samples_leaf": [1], "class_weight": [None, "balanced_subsample"]},
         {"max_features": [0.05], "min_samples_leaf": [2], "class_weight": [None]},
@@ -102,10 +110,16 @@ def model_specs(feature_names: list[str] | None = None) -> list[ModelSpec]:
         ModelSpec(
             name="random_forest",
             estimator=MorphologyRandomForestClassifier(
-                template_columns, n_estimators=128, max_samples=0.70, n_jobs=jobs, random_state=config.RANDOM_SEED
+                template_columns,
+                search_columns=search_columns,
+                n_estimators=128,
+                max_samples=0.70,
+                n_jobs=jobs,
+                random_state=config.RANDOM_SEED,
             ),
             param_grid=forest_grid,
             cv_n_estimators=32,
+            tune_class_scores=True,
         ),
     ]
 
@@ -161,6 +175,39 @@ def _fit_candidate(
     return fit_with_optional_weights(estimator, x, y, spec.uses_sample_weight, weight_power)
 
 
+def tune_class_score_weights(
+    scores: np.ndarray, labels: np.ndarray, classes: np.ndarray
+) -> tuple[np.ndarray, float]:
+    """Optimize label decisions using only out-of-fold training probabilities."""
+    class_count = len(classes)
+    classes = np.asarray(classes)
+    class_indices = np.searchsorted(classes, labels)
+    support = np.bincount(class_indices, minlength=class_count)
+    weights = np.ones(class_count)
+    scales = np.geomspace(0.25, 4.0, 17)
+
+    def macro_f1() -> float:
+        predicted = (scores * weights).argmax(axis=1)
+        correct = predicted == class_indices
+        true_positive = np.bincount(predicted[correct], minlength=class_count)
+        predicted_count = np.bincount(predicted, minlength=class_count)
+        return float(np.mean(2 * true_positive / (support + predicted_count)))
+
+    best = macro_f1()
+    majority_class = support.argmax()
+    minority_classes = [index for index in np.argsort(support) if index != majority_class]
+    for _ in range(2):
+        for index in minority_classes:
+            best_weight = weights[index]
+            for weight in scales:
+                weights[index] = weight
+                score = macro_f1()
+                if score > best:
+                    best, best_weight = score, weight
+            weights[index] = best_weight
+    return weights, best
+
+
 def select_model(
     spec: ModelSpec,
     x_train: np.ndarray,
@@ -168,7 +215,7 @@ def select_model(
 ) -> tuple[BaseEstimator, dict, list[dict]]:
     if spec.cv_splits < 2:
         raise ValueError("Cross-validation requires at least two folds.")
-    _, class_counts = np.unique(y_train, return_counts=True)
+    classes, class_counts = np.unique(y_train, return_counts=True)
     if len(class_counts) < 2:
         raise ValueError("Cross-validation requires at least two classes.")
     if class_counts.min() < spec.cv_splits:
@@ -181,16 +228,24 @@ def select_model(
     )
     best_params = None
     best_macro_f1 = -np.inf
+    best_class_score_weights = None
     tuning_rows = []
 
     splits = list(cross_validator.split(x_train, y_train))
     for params in ParameterGrid(spec.param_grid):
         fold_scores = []
+        oof_scores = np.empty((len(y_train), len(classes))) if spec.tune_class_scores else None
         for train_indices, validation_indices in splits:
             estimator = _fit_candidate(
                 spec, params, x_train[train_indices], y_train[train_indices], cross_validation=True
             )
-            predictions = estimator.predict(x_train[validation_indices])
+            x_fold = x_train[validation_indices]
+            if oof_scores is None:
+                predictions = estimator.predict(x_fold)
+            else:
+                probabilities = estimator.predict_proba(x_fold)
+                oof_scores[validation_indices] = probabilities
+                predictions = classes[probabilities.argmax(axis=1)]
             fold_scores.append(
                 metric_summary(
                     y_train[validation_indices],
@@ -218,16 +273,30 @@ def select_model(
         ):
             row[metric] = float(scores[metric].mean())
             row[f"{metric}_std"] = float(scores[metric].std(ddof=0))
+        comparison_score = row["macro_f1"]
+        class_score_weights = None
+        if oof_scores is not None:
+            class_score_weights, comparison_score = tune_class_score_weights(oof_scores, y_train, classes)
+            row["tuned_oof_macro_f1"] = comparison_score
+            row["class_score_weights"] = json.dumps(class_score_weights.tolist())
         tuning_rows.append(row)
-        print(f"{spec.name} CV macro F1={row['macro_f1']:.4f} for {row['params']}", flush=True)
+        print(
+            f"{spec.name} fold-mean macro F1={row['macro_f1']:.4f}, "
+            f"tuning score={comparison_score:.4f} for {row['params']}",
+            flush=True,
+        )
 
-        if row["macro_f1"] > best_macro_f1:
-            best_macro_f1 = row["macro_f1"]
+        if comparison_score > best_macro_f1:
+            best_macro_f1 = comparison_score
             best_params = params
+            best_class_score_weights = class_score_weights
 
     if best_params is None:
         raise RuntimeError(f"No parameters were selected for {spec.name}.")
     best_model = _fit_candidate(spec, best_params, x_train, y_train)
+    if best_class_score_weights is not None:
+        best_model.class_score_weights_ = best_class_score_weights
+        best_params = {**best_params, "class_score_weights": best_class_score_weights.tolist()}
     return best_model, best_params, tuning_rows
 
 

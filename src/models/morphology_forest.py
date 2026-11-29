@@ -17,6 +17,7 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
     def __init__(
         self,
         template_columns: tuple[int, ...],
+        search_columns: tuple[int, ...] = (),
         n_estimators: int = 150,
         n_neighbors: int = 5,
         max_features: str | float = "sqrt",
@@ -27,6 +28,7 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
         random_state: int | None = None,
     ) -> None:
         self.template_columns = template_columns
+        self.search_columns = search_columns
         self.n_estimators = n_estimators
         self.n_neighbors = n_neighbors
         self.max_features = max_features
@@ -37,48 +39,89 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
         self.random_state = random_state
 
     def _coordinates(self, x: np.ndarray) -> np.ndarray:
-        # Earlier samples are denser to preserve steep morphology near the beat start.
-        return x[:, self.template_columns]
+        if not self.search_columns:
+            return x[:, self.template_columns]
+        coordinates = x[:, self.search_columns].copy()
+        # The final coordinate is the observed duration in seconds.
+        coordinates[:, -1] *= 2.5
+        return coordinates
 
     def _template_features(
-        self, coordinates: np.ndarray, fit_labels: np.ndarray | None = None
+        self,
+        coordinates: np.ndarray,
+        waveforms: np.ndarray | None = None,
+        fit_labels: np.ndarray | None = None,
     ) -> np.ndarray:
         features = []
         nearest_distances = []
+        waveform_features = []
         neighbors = self.n_neighbors
-        for label, index in zip(self.classes_, self.template_indices_):
+        candidate_count = neighbors + (4 if waveforms is not None else 0)
+        for class_index, (label, index) in enumerate(zip(self.classes_, self.template_indices_)):
             distances, indices = index.query(
-                coordinates, k=neighbors + 1, eps=0.15, workers=self.n_jobs
+                coordinates, k=candidate_count + 1, eps=0.15, workers=self.n_jobs
             )
+            is_self = np.zeros(indices.shape, dtype=bool)
             if fit_labels is not None:
                 # Within a class index, reference rows retain their training order.
                 own_rows = np.flatnonzero(fit_labels == label)
-                is_self = indices[own_rows] == np.arange(len(own_rows))[:, None]
-                distances[own_rows] = np.sort(np.where(is_self, np.inf, distances[own_rows]), axis=1)
+                is_self[own_rows] = indices[own_rows] == np.arange(len(own_rows))[:, None]
+                distances[own_rows] = np.sort(np.where(is_self[own_rows], np.inf, distances[own_rows]), axis=1)
             nearest = distances[:, 0]
             nearest_distances.append(nearest)
             features.extend((nearest, distances[:, :neighbors].mean(axis=1)))
+
+            if waveforms is not None:
+                waveform_features.extend(
+                    self._waveform_distances(
+                        waveforms, self.template_waveforms_[class_index], indices, is_self
+                    )
+                )
 
         nearest = np.column_stack(nearest_distances)
         best = nearest.min(axis=1, keepdims=True)
         # Ratios measure ambiguity independent of the absolute template distance.
         ratios = (nearest + 1e-3) / (best + 1e-3)
-        return np.column_stack([*features, ratios]).astype(np.float32)
+        return np.column_stack([*features, ratios, *waveform_features]).astype(np.float32)
+
+    @staticmethod
+    def _waveform_distances(
+        waveforms: np.ndarray,
+        references: np.ndarray,
+        indices: np.ndarray,
+        is_self: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        closest = np.empty(len(waveforms))
+        mean_nearest = np.empty(len(waveforms))
+        for start in range(0, len(waveforms), 2048):
+            rows = slice(start, start + 2048)
+            difference = references[indices[rows]] - waveforms[rows, None]
+            distance = np.sqrt(np.sum(difference**2, axis=-1))
+            distance[is_self[rows]] = np.inf
+            closest[rows] = distance.min(axis=1)
+            mean_nearest[rows] = np.partition(distance, 2, axis=1)[:, :3].mean(axis=1)
+        return closest, mean_nearest
 
     def fit(self, x: np.ndarray, y: np.ndarray):
         x, y = validate_data(self, x, y, dtype=np.float32, reset=True)
         classes, counts = np.unique(y, return_counts=True)
-        if self.n_neighbors < 1 or counts.min() <= self.n_neighbors:
-            raise ValueError("Each class needs at least n_neighbors + 1 reference beats.")
+        candidate_count = self.n_neighbors + (4 if self.search_columns else 0)
+        if self.n_neighbors < 1 or counts.min() <= candidate_count:
+            raise ValueError("Each class needs more reference beats than the requested neighbor count.")
         if len(classes) < 2 or not self.template_columns:
             raise ValueError("Template matching requires two classes and valid template columns.")
-        if min(self.template_columns) < 0 or max(self.template_columns) >= x.shape[1]:
+        columns = (*self.template_columns, *self.search_columns)
+        if min(columns) < 0 or max(columns) >= x.shape[1]:
             raise ValueError("Template column indices are outside the feature matrix.")
 
         self.classes_ = classes
+        self.class_score_weights_ = np.ones(len(classes), dtype=np.float64)
         coordinates = self._coordinates(x)
+        waveforms = x[:, self.template_columns] if self.search_columns else None
         self.template_indices_ = tuple(cKDTree(coordinates[y == label]) for label in classes)
-        template_features = self._template_features(coordinates, fit_labels=y)
+        if waveforms is not None:
+            self.template_waveforms_ = tuple(waveforms[y == label] for label in classes)
+        template_features = self._template_features(coordinates, waveforms, fit_labels=y)
         self.forest_ = RandomForestClassifier(
             n_estimators=self.n_estimators,
             max_features=self.max_features,
@@ -94,8 +137,11 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
     def predict_proba(self, x: np.ndarray) -> np.ndarray:
         check_is_fitted(self, "forest_")
         x = validate_data(self, x, dtype=np.float32, reset=False)
-        template_features = self._template_features(self._coordinates(x))
-        return self.forest_.predict_proba(np.column_stack((x, template_features)))
+        waveforms = x[:, self.template_columns] if self.search_columns else None
+        template_features = self._template_features(self._coordinates(x), waveforms)
+        probabilities = self.forest_.predict_proba(np.column_stack((x, template_features)))
+        weighted = probabilities * self.class_score_weights_
+        return weighted / weighted.sum(axis=1, keepdims=True)
 
     def predict(self, x: np.ndarray) -> np.ndarray:
         return self.classes_[self.predict_proba(x).argmax(axis=1)]
