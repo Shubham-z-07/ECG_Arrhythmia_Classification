@@ -8,15 +8,15 @@ import numpy as np
 import pandas as pd
 
 from src import config
-from src.features.extract_features import features_for_split
+from src.features.extract_features import extract_features
 from src.models.evaluate import (
-    bootstrap_metric_intervals, confusion_matrix_df, metric_summary,
+    bootstrap_confusion_intervals, confusion_matrix_df, metric_summary,
     paired_macro_f1_interval, per_class_metrics,
 )
 from src.models.final_evaluation import _predict_classical, _predict_deep_learning, score_metrics
 from src.models.final_report import plot_class_f1, plot_model_intervals
 from src.visualization.benchmark_plots import (
-    plot_paired_differences, plot_patient_minority, plot_test_confusions, plot_test_reliability, plot_test_score_curves,
+    plot_paired_differences, plot_test_confusions, plot_test_reliability, plot_test_score_curves,
 )
 
 
@@ -50,15 +50,8 @@ def main() -> None:
     ):
         raise ValueError("Run final evaluation to generate matching validation and selected-test records.")
 
-    if config.RECORD_BENCHMARK:
-        with config.PATIENT_SPLIT_MANIFEST.open("rb") as manifest:
-            digest = hashlib.file_digest(manifest, "sha256").hexdigest()
-        if digest != selection.get("patient_split_sha256"):
-            raise ValueError("The patient split manifest changed after checkpoint selection.")
-
     signals = np.load(config.X_TEST_RAW_NPY)
     labels = np.load(config.Y_TEST_NPY)
-    patients = np.load(config.PATIENT_GROUPS["test"]) if config.RECORD_BENCHMARK else None
     class_ids = list(range(config.EXPECTED_NUM_CLASSES))
     feature_cache = {}
     summary_rows = []
@@ -68,7 +61,6 @@ def main() -> None:
     all_scores = {}
     matrices = {}
     calibration_rows = []
-    patient_rows = []
 
     for candidate in ranking.itertuples(index=False):
         name = candidate.model
@@ -76,16 +68,13 @@ def main() -> None:
         path = config.CHECKPOINTS_DIR / f"{name}{suffix}"
         with path.open("rb") as checkpoint:
             digest = hashlib.file_digest(checkpoint, "sha256").hexdigest()
-        expected = selection.get("candidate_checkpoint_sha256", {})
         if name == winner and digest != selection["checkpoint_sha256"]:
             raise ValueError("The selected test checkpoint has changed.")
-        if config.RECORD_BENCHMARK and digest != expected.get(name):
-            raise ValueError(f"{name} differs from the validation-frozen checkpoint.")
         if candidate.family == "classical":
             model = joblib.load(path)
             feature_set = "advanced" if hasattr(model, "ecg_feature_names_") else "legacy"
             if feature_set not in feature_cache:
-                feature_cache[feature_set] = features_for_split(signals, "test", feature_set)
+                feature_cache[feature_set] = extract_features(signals, feature_set=feature_set)
             features, feature_names = feature_cache[feature_set]
             if tuple(feature_names) != getattr(model, "ecg_feature_names_", tuple(feature_names)):
                 raise ValueError(f"{name} requires a different feature schema.")
@@ -113,16 +102,9 @@ def main() -> None:
             )
         summary_rows.append(metrics)
         class_rows.append(per_class_metrics(labels, predictions, name, "test").merge(class_scores, on="class"))
-        if patients is not None:
-            for patient in np.unique(patients):
-                mask = patients == patient
-                subset = per_class_metrics(labels[mask], predictions[mask], name, "test")
-                patient_rows.append(subset.assign(patient=patient))
         matrix = confusion_matrix_df(labels, predictions, class_ids)
         matrices[name] = matrix.to_numpy()
-        intervals.append(bootstrap_metric_intervals(
-            labels, predictions, random_seed=config.RANDOM_SEED, patients=patients,
-        ).assign(model=name))
+        intervals.append(bootstrap_confusion_intervals(matrices[name], random_seed=config.RANDOM_SEED).assign(model=name))
         all_predictions[name] = predictions
         all_scores[name] = scores
 
@@ -135,9 +117,7 @@ def main() -> None:
         [
             {
                 "reference": winner, "comparison": name, "split": "test", "n_bootstrap": 1000,
-                **paired_macro_f1_interval(
-                    labels, all_predictions[winner], predictions, random_seed=config.RANDOM_SEED, patients=patients,
-                ),
+                **paired_macro_f1_interval(labels, all_predictions[winner], predictions, random_seed=config.RANDOM_SEED),
             }
             for name, predictions in all_predictions.items() if name != winner
         ]
@@ -159,16 +139,9 @@ def main() -> None:
     }.items():
         frame.to_csv(config.TABLES_DIR / f"candidate_test_{name}.csv", index=False)
 
-    if patient_rows:
-        by_patient = pd.concat(patient_rows, ignore_index=True)
-        by_patient = by_patient.loc[by_patient["support"] > 0]
-        by_patient.to_csv(config.TABLES_DIR / "candidate_test_by_patient.csv", index=False)
-        plot_patient_minority(by_patient, summary["model"].tolist())
-
     plot_model_intervals(
         summary, confidence, config.FIGURES_DIR / "candidate_test_comparison.png",
-        "Patient holdout · 95% patient-bootstrap intervals"
-        if patients is not None else "Frozen checkpoints on the test split · ordered by validation rank",
+        "Frozen checkpoints on the test split · ordered by validation rank",
     )
     plot_class_f1(
         summary["model"].tolist(), per_class, config.FIGURES_DIR / "candidate_test_class_f1.png",

@@ -1,5 +1,0 @@
-metric,estimate,ci_lower_95,ci_upper_95,n_bootstrap,method,random_seed,n_valid_bootstrap
-accuracy,0.7294213528932355,0.5430148799631458,0.8753784945003706,1000,patient bootstrap (all classes present),42,872
-balanced_accuracy,0.5349307233433725,0.34511049117224396,0.6228803075682288,1000,patient bootstrap (all classes present),42,872
-macro_f1,0.4271871876847224,0.24810732395446286,0.5303839658132969,1000,patient bootstrap (all classes present),42,872
-weighted_f1,0.7501224310633184,0.5386561318711293,0.9018738738105878,1000,patient bootstrap (all classes present),42,872

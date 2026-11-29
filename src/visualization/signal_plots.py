@@ -14,11 +14,11 @@ from src.features.decomposition import (
 )
 
 
-def save_decomposition_plot(beats: np.ndarray, labels: np.ndarray, *, zero_padded: bool = True) -> None:
+def save_decomposition_plot(beats: np.ndarray, labels: np.ndarray) -> None:
     ventricular = beats[labels == 2]
     if not len(ventricular):
         raise ValueError("The training split requires representative ventricular beats.")
-    lengths = active_lengths(ventricular) if zero_padded else np.full(len(ventricular), ventricular.shape[1])
+    lengths = active_lengths(ventricular)
     index = np.argmin(np.abs(lengths - np.median(lengths)))
     length = lengths[index]
     example = ventricular[index : index + 1]

@@ -81,41 +81,15 @@ def confusion_matrix_df(
     return pd.DataFrame(matrix, index=labels, columns=labels)
 
 
-def _patient_draws(
-    codes: np.ndarray, patients: np.ndarray, shape: tuple[int, ...], n_bootstrap: int, random_seed: int
-) -> np.ndarray:
-    if patients.shape != codes.shape or n_bootstrap < 1:
-        raise ValueError("Patient resampling requires one patient ID per beat and positive draws.")
-    unique, index = np.unique(patients, return_inverse=True)
-    if len(unique) < 2:
-        raise ValueError("Patient resampling requires at least two patients.")
-    cells = int(np.prod(shape))
-    counts = np.bincount(index * cells + codes, minlength=len(unique) * cells).reshape(len(unique), cells)
-    rng = np.random.default_rng(random_seed)
-    weights = rng.multinomial(len(unique), np.full(len(unique), 1 / len(unique)), size=n_bootstrap)
-    draws = (weights @ counts).reshape(n_bootstrap, *shape)
-    coverage = draws.reshape(n_bootstrap, shape[0], -1).sum(axis=2)
-    valid = draws[(coverage > 0).all(axis=1)]
-    if not len(valid):
-        raise ValueError("No patient resamples contained all classes.")
-    return valid
-
-
 def bootstrap_metric_intervals(
     y_true: np.ndarray,
     y_pred: np.ndarray,
     n_bootstrap: int = 1000,
     random_seed: int = 42,
-    patients: np.ndarray | None = None,
 ) -> pd.DataFrame:
     labels = np.arange(config.EXPECTED_NUM_CLASSES)
     matrix = confusion_matrix(y_true, y_pred, labels=labels)
-    if patients is None:
-        return bootstrap_confusion_intervals(matrix, n_bootstrap, random_seed)
-    scores = _patient_draws(len(labels) * y_true + y_pred, patients, matrix.shape, n_bootstrap, random_seed)
-    return _interval_table(matrix, scores, n_bootstrap, random_seed, "patient bootstrap (all classes present)").assign(
-        n_valid_bootstrap=len(scores)
-    )
+    return bootstrap_confusion_intervals(matrix, n_bootstrap, random_seed)
 
 
 def _confusion_scores(matrices: np.ndarray) -> dict[str, np.ndarray]:
@@ -154,12 +128,6 @@ def bootstrap_confusion_intervals(
         [rng.multinomial(int(count), row / count, size=n_bootstrap) for count, row in zip(support, matrix)],
         axis=1,
     )
-    return _interval_table(matrix, samples, n_bootstrap, random_seed, "stratified percentile bootstrap")
-
-
-def _interval_table(
-    matrix: np.ndarray, samples: np.ndarray, n_bootstrap: int, random_seed: int, method: str
-) -> pd.DataFrame:
     estimates = _confusion_scores(matrix)
     draws = _confusion_scores(samples)
     return pd.DataFrame(
@@ -170,7 +138,7 @@ def _interval_table(
                 "ci_lower_95": np.quantile(draws[metric], 0.025),
                 "ci_upper_95": np.quantile(draws[metric], 0.975),
                 "n_bootstrap": n_bootstrap,
-                "method": method,
+                "method": "stratified percentile bootstrap",
                 "random_seed": random_seed,
             }
             for metric, estimate in estimates.items()
@@ -184,10 +152,8 @@ def paired_macro_f1_interval(
     comparison: np.ndarray,
     n_bootstrap: int = 1000,
     random_seed: int = 42,
-    patients: np.ndarray | None = None,
-) -> dict[str, float | str]:
-    """Bootstrap a macro-F1 difference by resampling the same beats or patients."""
-
+) -> dict[str, float]:
+    """Bootstrap a macro-F1 difference using the same validation beats for both models."""
     classes = config.EXPECTED_NUM_CLASSES
     pairs = classes * reference + comparison
     counts = np.bincount(classes**2 * y_true + pairs, minlength=classes**3).reshape(
@@ -197,20 +163,15 @@ def paired_macro_f1_interval(
     if n_bootstrap < 1 or (support == 0).any():
         raise ValueError("Paired bootstrap requires positive draws and every configured class.")
 
-    extra = {}
-    if patients is None:
-        rng = np.random.default_rng(random_seed)
-        # Joint counts keep errors paired across models within each class.
-        joint = np.stack(
-            [
-                rng.multinomial(int(total), row.ravel() / total, size=n_bootstrap)
-                for total, row in zip(support, counts)
-            ],
-            axis=1,
-        ).reshape(n_bootstrap, classes, classes, classes)
-    else:
-        joint = _patient_draws(classes**2 * y_true + pairs, patients, counts.shape, n_bootstrap, random_seed)
-        extra = {"method": "patient bootstrap (all classes present)", "n_valid_bootstrap": len(joint)}
+    rng = np.random.default_rng(random_seed)
+    # Sample joint prediction counts within each class to preserve paired errors.
+    joint = np.stack(
+        [
+            rng.multinomial(int(total), row.ravel() / total, size=n_bootstrap)
+            for total, row in zip(support, counts)
+        ],
+        axis=1,
+    ).reshape(n_bootstrap, classes, classes, classes)
 
     reference_scores = _confusion_scores(joint.sum(axis=3))["macro_f1"]
     comparison_scores = _confusion_scores(joint.sum(axis=2))["macro_f1"]
@@ -220,5 +181,4 @@ def paired_macro_f1_interval(
         "macro_f1_difference": float(estimate),
         "ci_lower_95": float(np.quantile(difference, 0.025)),
         "ci_upper_95": float(np.quantile(difference, 0.975)),
-        **extra,
     }

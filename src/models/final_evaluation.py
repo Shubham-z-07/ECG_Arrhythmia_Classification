@@ -21,7 +21,7 @@ from src import config
 from src.deep_learning.models import MODEL_FACTORIES
 from src.deep_learning.reporting import plot_confusion_matrix
 from src.deep_learning.training import BeatDataset
-from src.features.extract_features import features_for_split
+from src.features.extract_features import extract_features
 from src.models.evaluate import (
     bootstrap_metric_intervals,
     confusion_matrix_df,
@@ -165,9 +165,9 @@ def _save_test_curves(curve_points: pd.DataFrame, model_name: str) -> None:
     plt.close(figure)
 
 
-def _classical_features_for_checkpoint(model, waveforms: np.ndarray, split: str) -> np.ndarray:
+def _classical_features_for_checkpoint(model, waveforms: np.ndarray) -> np.ndarray:
     feature_set = "advanced" if hasattr(model, "ecg_feature_names_") else "legacy"
-    features, feature_names = features_for_split(waveforms, split, feature_set)
+    features, feature_names = extract_features(waveforms, feature_set=feature_set)
     if tuple(feature_names) != getattr(model, "ecg_feature_names_", tuple(feature_names)):
         raise ValueError("The checkpoint and ECG feature schema differ.")
     return features
@@ -190,7 +190,7 @@ def _save_random_forest_validation_comparisons(ranked: pd.DataFrame) -> None:
             model = joblib.load(config.CHECKPOINTS_DIR / f"{row.model}.joblib")
             features = (
                 shared_features if getattr(model, "ecg_feature_names_", None) == names
-                else _classical_features_for_checkpoint(model, signals, "validation")
+                else _classical_features_for_checkpoint(model, signals)
             )
             labels, _, _ = _predict_classical(model, features)
 
@@ -200,21 +200,12 @@ def _save_random_forest_validation_comparisons(ranked: pd.DataFrame) -> None:
         predictions[row.model] = labels
 
     reference = predictions.pop("random_forest")
-    patients = np.load(config.PATIENT_GROUPS["validation"]) if config.RECORD_BENCHMARK else None
-    if patients is not None:
-        intervals = [
-            bootstrap_metric_intervals(targets, labels, patients=patients, random_seed=config.RANDOM_SEED).assign(
-                model=name
-            )
-            for name, labels in {"random_forest": reference, **predictions}.items()
-        ]
-        pd.concat(intervals, ignore_index=True).to_csv(config.VALIDATION_PATIENT_INTERVALS_CSV, index=False)
     rows = [
         {
             "reference": "random_forest",
             "comparison": name,
             "split": "validation",
-            **paired_macro_f1_interval(targets, reference, labels, random_seed=config.RANDOM_SEED, patients=patients),
+            **paired_macro_f1_interval(targets, reference, labels, random_seed=config.RANDOM_SEED),
             "n_bootstrap": 1000,
         }
         for name, labels in predictions.items()
@@ -235,11 +226,10 @@ def evaluate_selected_model() -> tuple[dict[str, object], pd.DataFrame]:
         raise FileNotFoundError(f"Selected model checkpoint not found: {checkpoint_path}")
 
     y_test = np.load(config.Y_TEST_NPY)
-    patients = np.load(config.PATIENT_GROUPS["test"]) if config.RECORD_BENCHMARK else None
     if family == "classical":
         model = joblib.load(checkpoint_path)
         test_waveforms = np.load(config.X_TEST_RAW_NPY)
-        test_features = _classical_features_for_checkpoint(model, test_waveforms, "test")
+        test_features = _classical_features_for_checkpoint(model, test_waveforms)
         predictions, score_matrix, score_kind = _predict_classical(model, test_features)
     elif family == "deep_learning":
         x_test = np.load(config.X_TEST_RAW_NPY)
@@ -268,7 +258,6 @@ def evaluate_selected_model() -> tuple[dict[str, object], pd.DataFrame]:
         predictions,
         n_bootstrap=1000,
         random_seed=config.RANDOM_SEED,
-        patients=patients,
     )
     matrix = confusion_matrix_df(
         y_test,

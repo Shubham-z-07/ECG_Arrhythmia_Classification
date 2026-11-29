@@ -14,21 +14,9 @@ if [[ ! -x "$PYTHON" ]]; then
     exit 1
 fi
 
-case "${1:-csv}" in
-    csv)
-        export ECG_BENCHMARK=csv
-        "$PYTHON" -m src.data.validate_data
-        "$PYTHON" -m src.data.split_data
-        ;;
-    records)
-        export ECG_BENCHMARK=records
-        "$PYTHON" -m src.data.prepare_records "${@:2}"
-        ;;
-    *)
-        echo "Usage: ./run_project.sh [csv | records [WFDB_RECORDS_DIRECTORY]]" >&2
-        exit 2
-        ;;
-esac
+"$PYTHON" -m src.data.validate_data
+
+"$PYTHON" -m src.data.split_data
 
 "$PYTHON" -m src.signal_processing.feature_pipeline
 

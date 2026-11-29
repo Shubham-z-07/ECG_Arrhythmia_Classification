@@ -5,7 +5,6 @@ from scipy import fft, special
 from src import config
 from src.features.decomposition import active_lengths, decomposition_features, reflected_beats
 from src.features.morphology import morphology_features
-from src.features.record_context import CONTEXT_NAMES
 from src.features.signal_processing import butterworth_filter, dominant_peak_features
 from src.visualization.signal_plots import save_decomposition_plot
 
@@ -119,7 +118,7 @@ def shape_features(x: np.ndarray) -> tuple[np.ndarray, list[str]]:
 
 
 def _feature_batch(
-    x: np.ndarray, apply_filter: bool, feature_set: str, zero_padded: bool
+    x: np.ndarray, apply_filter: bool, feature_set: str
 ) -> tuple[np.ndarray, list[str]]:
     filtered = butterworth_filter(x) if apply_filter else x
     blocks = [
@@ -128,7 +127,7 @@ def _feature_batch(
         shape_features(filtered),
     ]
     if feature_set == "advanced":
-        lengths = active_lengths(x) if zero_padded else np.full(len(x), x.shape[1])
+        lengths = active_lengths(x)
         extended = reflected_beats(x, lengths)
         blocks.extend((morphology_features(extended, lengths), decomposition_features(extended, lengths)))
     values = np.column_stack([block[0] for block in blocks]).astype(np.float32)
@@ -137,7 +136,7 @@ def _feature_batch(
 
 
 def extract_features(
-    x: np.ndarray, apply_filter: bool = True, feature_set: str = "advanced", *, zero_padded: bool = True
+    x: np.ndarray, apply_filter: bool = True, feature_set: str = "advanced"
 ) -> tuple[np.ndarray, list[str]]:
     """Extract deterministic, row-local features with bounded working memory."""
     x = np.asarray(x, dtype=np.float32)
@@ -147,23 +146,9 @@ def extract_features(
         raise ValueError(f"Unknown ECG feature set: {feature_set}")
     batches = []
     for start in range(0, max(len(x), 1), 512):
-        values, names = _feature_batch(x[start : start + 512], apply_filter, feature_set, zero_padded)
+        values, names = _feature_batch(x[start : start + 512], apply_filter, feature_set)
         batches.append(values)
     return np.concatenate(batches), names
-
-
-def features_for_split(
-    waveforms: np.ndarray, split: str, feature_set: str = "advanced"
-) -> tuple[np.ndarray, list[str]]:
-    features, names = extract_features(
-        waveforms, feature_set=feature_set, zero_padded=not config.RECORD_BENCHMARK
-    )
-    if config.RECORD_BENCHMARK and feature_set == "advanced":
-        context = np.load(config.RECORD_CONTEXT[split])
-        if context.shape != (len(waveforms), len(CONTEXT_NAMES)) or not np.isfinite(context).all():
-            raise ValueError(f"The {split} recording context does not match the waveforms.")
-        return np.column_stack((features, context)), [*names, *CONTEXT_NAMES]
-    return features, names
 
 
 def load_processed_waveforms() -> tuple[np.ndarray, np.ndarray]:
@@ -179,8 +164,8 @@ def save_feature_outputs() -> None:
     config.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
     x_train, x_val = load_processed_waveforms()
-    features_train, names = features_for_split(x_train, "train")
-    features_val, names_val = features_for_split(x_val, "validation")
+    features_train, names = extract_features(x_train)
+    features_val, names_val = extract_features(x_val)
 
     if names != names_val:
         raise RuntimeError("Feature names differ across splits.")
@@ -196,7 +181,7 @@ def save_feature_outputs() -> None:
         ]
     )
     summary.to_csv(config.TABLES_DIR / "feature_matrix_summary.csv", index=False)
-    save_decomposition_plot(x_train, np.load(config.Y_TRAIN_NPY), zero_padded=not config.RECORD_BENCHMARK)
+    save_decomposition_plot(x_train, np.load(config.Y_TRAIN_NPY))
 
     print("Feature matrix summary")
     print(summary.to_string(index=False))

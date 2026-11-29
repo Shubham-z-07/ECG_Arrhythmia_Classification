@@ -1,5 +1,4 @@
 import hashlib
-from itertools import combinations
 
 import numpy as np
 import pandas as pd
@@ -50,23 +49,6 @@ def split_overlap_checks() -> pd.DataFrame:
             "notes": "Exact rounded waveform duplicates across validation and Kaggle test.",
         },
     ]
-    if config.RECORD_BENCHMARK:
-        split_patients = {
-            split: np.unique(np.load(path)) for split, path in config.PATIENT_GROUPS.items()
-        }
-        for left, right in combinations(split_patients, 2):
-            overlap = np.intersect1d(split_patients[left], split_patients[right]).size
-            if overlap:
-                raise ValueError(f"Patient overlap between {left} and {right}.")
-            rows.append({
-                "check": f"{left}_{right}_patient_overlap",
-                "value": overlap,
-                "notes": "Patient identifiers shared across recording partitions.",
-            })
-        for row in rows:
-            row["notes"] = row["notes"].replace("Kaggle train and test files", "recording partitions").replace(
-                "Kaggle test", "the patient test partition"
-            )
     return pd.DataFrame(rows)
 
 

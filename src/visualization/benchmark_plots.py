@@ -104,38 +104,23 @@ def plot_ablation(results: pd.DataFrame) -> None:
         "all_engineered_features": "Full feature set",
         "without_fourier_bands": "Without Fourier bands",
         "without_spline_details": "Without spline details",
-        "waveform_only": "Waveform features only",
-        "without_rr_context": "Without RR features",
-        "without_qrs_context": "Without local QRS features",
     }
-    metrics = [("macro_f1", "Macro F1")]
-    if {"f1_S", "f1_F"}.issubset(results.columns):
-        metrics.extend([("f1_S", "S beat F1"), ("f1_F", "F beat F1")])
-    figure, axes = plt.subplots(
-        1, len(metrics), figsize=(13, 3.8) if len(metrics) > 1 else (9, 3.2),
-        sharey=True, squeeze=False, layout="constrained",
-    )
+    figure, axis = plt.subplots(figsize=(9, 3.2), layout="constrained")
     position = np.arange(len(results))
-    full = results.loc[results["feature_set"].eq("all_engineered_features")].iloc[0]
-    for axis, (metric, label) in zip(axes[0], metrics):
-        scores = results[metric]
-        span = max(scores.max() - scores.min(), 0.02)
-        axis.axvline(full[metric], linestyle="--", color="#687286")
-        axis.scatter(scores, position, s=38, color="#226780", zorder=3)
-        for x, y in zip(scores, position):
-            axis.annotate(f"{x:.4f}", (x, y), xytext=(6, 0), textcoords="offset points", va="center", fontsize=9)
-        left = max(0, scores.min() - span * .12)
-        right = min(1, scores.max() + span * .34)
-        if scores.nunique() == 1:
-            left, right = 0, 1
-        axis.set(xlabel=f"Validation {label}", xlim=(left, right))
-        axis.spines[["top", "right", "left"]].set_visible(False)
-        axis.tick_params(axis="y", length=0)
-        axis.grid(axis="x", alpha=.18)
+    scores = results["macro_f1"]
+    reference = results.loc[results["feature_set"] == "all_engineered_features", "macro_f1"].iloc[0]
+    axis.axvline(reference, linestyle="--", label="Full feature set", color="#687286")
+    axis.scatter(scores, position, s=47, color="#226780", zorder=3)
+    for x, y in zip(scores, position):
+        axis.annotate(f"{x:.4f}", (x, y), xytext=(7, 0), textcoords="offset points", va="center")
     ticks = [f"{labels[name]} ({count} features)" for name, count in zip(results["feature_set"], results["feature_count"])]
-    axes[0, 0].set_yticks(position, ticks)
-    axes[0, 0].invert_yaxis()
-    figure.suptitle("Random Forest feature ablation")
+    axis.set_yticks(position, ticks)
+    axis.invert_yaxis()
+    axis.set(xlabel="Validation macro F1", title="Random Forest feature ablation",
+             xlim=(scores.min() - .004, scores.max() + .012))
+    axis.spines[["top", "right", "left"]].set_visible(False)
+    axis.tick_params(axis="y", length=0)
+    axis.grid(axis="x", alpha=.18)
     figure.savefig(config.FIGURES_DIR / "random_forest_ablation.png", dpi=150)
     plt.close(figure)
 
@@ -151,32 +136,10 @@ def plot_paired_differences(results: pd.DataFrame, filename: str) -> None:
     axis.scatter(results["macro_f1_difference"], y, color="#226780", zorder=3)
     axis.set_yticks(y, [MODEL_LABELS.get(name, name) for name in results["comparison"]])
     axis.invert_yaxis()
-    units = "patient" if "method" in results else "beat-level"
-    axis.set(title=f"Paired {split} comparisons · 95% {units} intervals",
+    axis.set(title=f"Paired {split} comparisons · 95% beat-level intervals",
              xlabel=f"{reference_label} minus comparison model · macro F1")
     axis.tick_params(axis="y", length=0)
     axis.spines[["top", "right", "left"]].set_visible(False)
     axis.grid(axis="x", alpha=.18)
     figure.savefig(config.FIGURES_DIR / filename, dpi=150)
-    plt.close(figure)
-
-
-def plot_patient_minority(per_class: pd.DataFrame, order: list[str]) -> None:
-    import seaborn as sns
-
-    figure, axes = plt.subplots(1, 2, figsize=(11, 4.7), sharey=True, layout="constrained")
-    for axis, label, name in zip(axes, ("S", "F"), ("Supraventricular ectopic", "Fusion")):
-        selected = per_class.loc[per_class["class_label"] == label]
-        values = selected.pivot(index="model", columns="patient", values="f1").reindex(order)
-        values = values.rename(index=MODEL_LABELS)
-        support = selected.groupby("patient")["support"].first()
-        values.columns = [f"{patient}\n({support[patient]})" for patient in values.columns]
-        sns.heatmap(
-            values, ax=axis, annot=True, fmt=".2f", cmap="crest", vmin=0, vmax=1,
-            cbar=label == "F", cbar_kws={"label": "F1"},
-        )
-        axis.set(title=f"{label} · {name}", xlabel="Test patient (support)", ylabel="")
-    axes[0].tick_params(axis="y", rotation=0)
-    figure.suptitle("Rare-beat test F1 by patient")
-    figure.savefig(config.FIGURES_DIR / "candidate_test_patient_minority.png", dpi=150)
     plt.close(figure)

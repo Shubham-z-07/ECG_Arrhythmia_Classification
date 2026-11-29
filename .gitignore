@@ -32,8 +32,3 @@ Thumbs.db
 
 # Private AI project context
 .project_context/
-
-# Continuous-record benchmark inputs and large per-beat reports
-data/external/mitdb/
-models/metrics/records/final_test_scores.csv
-models/metrics/records/final_test_curve_points.csv

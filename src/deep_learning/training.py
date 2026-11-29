@@ -14,7 +14,6 @@ from torch.utils.data import DataLoader, Dataset
 from sklearn.model_selection import train_test_split
 
 from src import config
-from src.data.group_splits import grouped_tuning_split
 from src.deep_learning.models import MODEL_FACTORIES
 from src.deep_learning.reporting import (
     plot_confusion_matrix,
@@ -129,16 +128,12 @@ def train_candidates(
         if not np.isin(labels, np.arange(config.EXPECTED_NUM_CLASSES)).all():
             raise ValueError(f"{split_name} labels must be in the configured class range.")
 
-    if config.RECORD_BENCHMARK:
-        patients = np.load(config.PATIENT_GROUPS["train"])
-        fit_indices, tuning_indices = grouped_tuning_split(y_train, patients)
-    else:
-        fit_indices, tuning_indices = train_test_split(
-            np.arange(len(y_train)),
-            test_size=0.1,
-            random_state=config.RANDOM_SEED,
-            stratify=y_train,
-        )
+    fit_indices, tuning_indices = train_test_split(
+        np.arange(len(y_train)),
+        test_size=0.1,
+        random_state=config.RANDOM_SEED,
+        stratify=y_train,
+    )
     x_fit, y_fit = x_train[fit_indices], y_train[fit_indices]
     x_tuning, y_tuning = x_train[tuning_indices], y_train[tuning_indices]
     train_loader = DataLoader(
@@ -295,8 +290,7 @@ def train_candidates(
         "dataset_sizes": {"train": len(y_train), "validation": len(y_val)},
         "early_stopping_split": {
             "source": "training partition only",
-            "fraction_of_training_partition": len(y_tuning) / len(y_train),
-            "grouped_by_patient": config.RECORD_BENCHMARK,
+            "fraction_of_training_partition": 0.1,
             "fit_samples": len(y_fit),
             "tuning_samples": len(y_tuning),
         },

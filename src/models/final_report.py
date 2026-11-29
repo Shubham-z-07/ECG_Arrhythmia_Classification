@@ -36,9 +36,6 @@ def _validation_diagnostics(candidates: pd.DataFrame) -> tuple[pd.DataFrame, pd.
 
     candidate_support = None
     intervals = []
-    patient_intervals = (
-        pd.read_csv(config.VALIDATION_PATIENT_INTERVALS_CSV) if config.RECORD_BENCHMARK else None
-    )
     for candidate in candidates.itertuples(index=False):
         path = config.METRICS_DIR / f"{candidate.model}_validation_confusion_matrix.csv"
         matrix = pd.read_csv(path, index_col=0).to_numpy()
@@ -48,10 +45,7 @@ def _validation_diagnostics(candidates: pd.DataFrame) -> tuple[pd.DataFrame, pd.
         class_support = per_class.loc[per_class["model"] == candidate.model].sort_values("class")["support"]
         if not np.array_equal(support, candidate_support) or not np.array_equal(support, class_support):
             raise ValueError("All candidates must have the same validation class supports.")
-        rows = (
-            bootstrap_confusion_intervals(matrix, random_seed=config.RANDOM_SEED)
-            if patient_intervals is None else patient_intervals.loc[patient_intervals["model"] == candidate.model]
-        )
+        rows = bootstrap_confusion_intervals(matrix, random_seed=config.RANDOM_SEED)
         for row in rows.itertuples(index=False):
             if not np.isclose(row.estimate, getattr(candidate, row.metric)):
                 raise ValueError(f"{candidate.model} validation scores and confusion counts disagree.")
@@ -133,8 +127,7 @@ def main() -> None:
     plot_model_intervals(
         candidates, validation_intervals,
         config.FIGURES_DIR / "model_candidate_validation_comparison.png",
-        "Patient-disjoint validation · 95% patient-bootstrap intervals"
-        if config.RECORD_BENCHMARK else "Shared validation comparison · 95% beat-level bootstrap intervals",
+        "Shared validation comparison · 95% beat-level bootstrap intervals",
     )
     plot_class_f1(
         candidates["model"].tolist(), validation_per_class,

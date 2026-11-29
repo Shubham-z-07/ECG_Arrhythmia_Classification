@@ -1,26 +1,17 @@
-import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-RECORD_BENCHMARK = os.environ.get("ECG_BENCHMARK") == "records"
 
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
 PROCESSED_DATA_DIR = DATA_DIR / "processed"
-if RECORD_BENCHMARK:
-    PROCESSED_DATA_DIR /= "records"
 EXTERNAL_DATA_DIR = DATA_DIR / "external"
 
 MODELS_DIR = PROJECT_ROOT / "models"
 CHECKPOINTS_DIR = MODELS_DIR / "checkpoints"
 METRICS_DIR = MODELS_DIR / "metrics"
-if RECORD_BENCHMARK:
-    CHECKPOINTS_DIR /= "records"
-    METRICS_DIR /= "records"
 
 REPORTS_DIR = PROJECT_ROOT / "reports"
-if RECORD_BENCHMARK:
-    REPORTS_DIR /= "records"
 FIGURES_DIR = REPORTS_DIR / "figures"
 TABLES_DIR = REPORTS_DIR / "tables"
 
@@ -59,14 +50,6 @@ FEATURES_TRAIN_NPY = PROCESSED_DATA_DIR / "features_train.npy"
 FEATURES_VAL_NPY = PROCESSED_DATA_DIR / "features_val.npy"
 FEATURE_NAMES_TXT = PROCESSED_DATA_DIR / "feature_names.txt"
 
-PATIENT_GROUPS = {
-    split: PROCESSED_DATA_DIR / f"patients_{split}.npy" for split in ("train", "validation", "test")
-}
-RECORD_CONTEXT = {
-    split: PROCESSED_DATA_DIR / f"context_{split}.npy" for split in ("train", "validation", "test")
-}
-PATIENT_SPLIT_MANIFEST = PROJECT_ROOT / "protocols" / "mitdb_patient_splits.json"
-
 CLASSICAL_MODEL_SUMMARY_CSV = METRICS_DIR / "classical_model_summary.csv"
 CLASSICAL_PER_CLASS_CSV = METRICS_DIR / "classical_per_class_metrics.csv"
 CLASSICAL_TUNING_CSV = METRICS_DIR / "classical_cross_validation_tuning.csv"
@@ -77,7 +60,6 @@ DEEP_LEARNING_HISTORY_CSV = METRICS_DIR / "deep_learning_training_history.csv"
 DEEP_LEARNING_EXPERIMENT_JSON = METRICS_DIR / "deep_learning_experiment.json"
 MODEL_CANDIDATE_VALIDATION_CSV = METRICS_DIR / "model_candidate_validation_metrics.csv"
 SELECTED_MODEL_JSON = METRICS_DIR / "selected_model.json"
-VALIDATION_PATIENT_INTERVALS_CSV = METRICS_DIR / "validation_patient_intervals.csv"
 FINAL_TEST_METRICS_CSV = METRICS_DIR / "final_test_metrics.csv"
 FINAL_TEST_PER_CLASS_CSV = METRICS_DIR / "final_test_per_class_metrics.csv"
 FINAL_TEST_CONFUSION_CSV = METRICS_DIR / "final_test_confusion_matrix.csv"

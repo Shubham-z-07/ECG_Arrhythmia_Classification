@@ -1,7 +1,0 @@
-reference,comparison,split,macro_f1_difference,ci_lower_95,ci_upper_95,method,n_valid_bootstrap,n_bootstrap
-random_forest,linear_svm,validation,-0.120898239729407,-0.20110002267232138,0.032455702452917554,patient bootstrap (all classes present),886,1000
-random_forest,random_forest_features,validation,-0.05631322244911524,-0.1330252597048754,0.024708838558765246,patient bootstrap (all classes present),886,1000
-random_forest,xgboost,validation,-0.05245109146514676,-0.14172591426590836,0.03753667465028591,patient bootstrap (all classes present),886,1000
-random_forest,logistic_regression,validation,-0.043734831408333175,-0.11133289870576074,0.03840260350719563,patient bootstrap (all classes present),886,1000
-random_forest,residual_cnn_1d,validation,-0.012700085291712626,-0.12081057374015096,0.15825587355665394,patient bootstrap (all classes present),886,1000
-random_forest,ecg_transformer,validation,0.1453367750664752,0.05999926170698482,0.21721887647591942,patient bootstrap (all classes present),886,1000
