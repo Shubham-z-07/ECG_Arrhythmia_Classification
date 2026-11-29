@@ -31,14 +31,12 @@ class ModelSpec:
     uses_sample_weight: bool = False
 
 
-def load_features() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def load_features() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     return (
         np.load(config.FEATURES_TRAIN_NPY),
         np.load(config.Y_TRAIN_NPY),
         np.load(config.FEATURES_VAL_NPY),
         np.load(config.Y_VAL_NPY),
-        np.load(config.FEATURES_TEST_NPY),
-        np.load(config.Y_TEST_NPY),
     )
 
 
@@ -171,36 +169,27 @@ def select_model(
     return best_model, best_params, tuning_rows
 
 
-def evaluate_and_save(
+def evaluate_validation_candidate(
     model: BaseEstimator,
     model_name: str,
     best_params: dict,
     x_val: np.ndarray,
     y_val: np.ndarray,
-    x_test: np.ndarray,
-    y_test: np.ndarray,
-) -> tuple[list[dict], list[pd.DataFrame]]:
+) -> tuple[dict, pd.DataFrame]:
     labels = list(range(config.EXPECTED_NUM_CLASSES))
-    metric_rows = []
-    per_class_rows = []
-
-    for split, x, y in [("validation", x_val, y_val), ("test", x_test, y_test)]:
-        pred = model.predict(x)
-        summary = metric_summary(y, pred, model_name, split)
-        summary["params"] = json.dumps(best_params, sort_keys=True)
-        metric_rows.append(summary)
-        per_class_rows.append(per_class_metrics(y, pred, model_name, split))
-
-        matrix = confusion_matrix_df(y, pred, labels=labels)
-        matrix_path = config.METRICS_DIR / f"{model_name}_{split}_confusion_matrix.csv"
-        matrix.to_csv(matrix_path)
-        save_confusion_matrix(
-            matrix,
-            config.FIGURES_DIR / f"{model_name}_{split}_confusion_matrix.png",
-            title=f"{model_name} {split} confusion matrix",
-        )
-
-    return metric_rows, per_class_rows
+    predictions = model.predict(x_val)
+    summary = metric_summary(y_val, predictions, model_name, "validation")
+    summary["family"] = "classical"
+    summary["params"] = json.dumps(best_params, sort_keys=True)
+    per_class = per_class_metrics(y_val, predictions, model_name, "validation")
+    matrix = confusion_matrix_df(y_val, predictions, labels=labels)
+    matrix.to_csv(config.METRICS_DIR / f"{model_name}_validation_confusion_matrix.csv")
+    save_confusion_matrix(
+        matrix,
+        config.FIGURES_DIR / f"{model_name}_validation_confusion_matrix.png",
+        title=f"{model_name} validation confusion matrix",
+    )
+    return summary, per_class
 
 
 def main() -> None:
@@ -208,30 +197,28 @@ def main() -> None:
     config.METRICS_DIR.mkdir(parents=True, exist_ok=True)
     config.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
-    x_train, y_train, x_val, y_val, x_test, y_test = load_features()
+    x_train, y_train, x_val, y_val = load_features()
 
-    all_metric_rows = []
-    all_per_class = []
+    validation_rows = []
+    validation_per_class = []
     all_tuning_rows = []
 
     for spec in model_specs():
         model, best_params, tuning_rows = select_model(spec, x_train, y_train, x_val, y_val)
         all_tuning_rows.extend(tuning_rows)
-        metric_rows, per_class_rows = evaluate_and_save(
+        validation_row, per_class = evaluate_validation_candidate(
             model,
             spec.name,
             best_params,
             x_val,
             y_val,
-            x_test,
-            y_test,
         )
-        all_metric_rows.extend(metric_rows)
-        all_per_class.extend(per_class_rows)
+        validation_rows.append(validation_row)
+        validation_per_class.append(per_class)
         joblib.dump(model, config.CHECKPOINTS_DIR / f"{spec.name}.joblib")
 
-    summary = pd.DataFrame(all_metric_rows).sort_values(["split", "macro_f1"], ascending=[True, False])
-    per_class = pd.concat(all_per_class, ignore_index=True)
+    summary = pd.DataFrame(validation_rows).sort_values("macro_f1", ascending=False)
+    per_class = pd.concat(validation_per_class, ignore_index=True)
     tuning = pd.DataFrame(all_tuning_rows).sort_values(["model", "macro_f1"], ascending=[True, False])
 
     summary.to_csv(config.CLASSICAL_MODEL_SUMMARY_CSV, index=False)
@@ -239,7 +226,7 @@ def main() -> None:
     tuning.to_csv(config.CLASSICAL_TUNING_CSV, index=False)
     save_metric_barplot(summary, config.FIGURES_DIR / "classical_model_metrics.png")
 
-    print("ML model summary")
+    print("Classical validation candidates")
     print(summary.to_string(index=False))
 
 

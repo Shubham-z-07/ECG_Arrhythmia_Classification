@@ -5,18 +5,13 @@ import pandas as pd
 
 from src import config
 from src.data.load_data import read_heartbeat_csv, split_features_labels
-from src.visualization.eda_plots import (
-    save_class_counts,
-    save_examples_per_class,
-    save_mean_waveforms,
-)
+from src.visualization.eda_plots import save_class_counts, save_examples_per_class, save_mean_waveforms
 
 
 def summarize_csv(path: Path) -> dict:
     df = read_heartbeat_csv(path)
     x, y = split_features_labels(df)
-    unique_labels, counts = np.unique(y, return_counts=True)
-    label_counts = {f"class_{int(k)}": int(v) for k, v in zip(unique_labels, counts)}
+    unique_labels = np.unique(y)
 
     summary = {
         "file": path.name,
@@ -28,23 +23,22 @@ def summarize_csv(path: Path) -> dict:
         "max_label": int(y.max()),
         "n_classes": int(len(unique_labels)),
     }
-    summary.update(label_counts)
+    if path == config.MITBIH_TRAIN_CSV:
+        counts = np.bincount(y, minlength=config.EXPECTED_NUM_CLASSES)
+        summary.update({f"class_{label}": int(count) for label, count in enumerate(counts)})
     return summary
 
 
-def build_class_distribution(y_train: np.ndarray, y_test: np.ndarray) -> pd.DataFrame:
-    labels = sorted(set(y_train.tolist()) | set(y_test.tolist()))
+def build_class_distribution(y_train: np.ndarray) -> pd.DataFrame:
+    labels = sorted(set(y_train.tolist()))
     rows = []
     for label in labels:
         train_count = int(np.sum(y_train == label))
-        test_count = int(np.sum(y_test == label))
         rows.append(
             {
                 "class": int(label),
                 "train_count": train_count,
                 "train_fraction": train_count / len(y_train),
-                "test_count": test_count,
-                "test_fraction": test_count / len(y_test),
             }
         )
     return pd.DataFrame(rows)
@@ -67,15 +61,11 @@ def main() -> None:
     x_train, y_train = split_features_labels(train_df)
     x_test, y_test = split_features_labels(test_df)
 
-    class_dist = build_class_distribution(y_train, y_test)
+    class_dist = build_class_distribution(y_train)
     class_dist_path = config.TABLES_DIR / "mitbih_class_distribution.csv"
     class_dist.to_csv(class_dist_path, index=False)
 
-    save_class_counts(
-        y_train,
-        y_test,
-        config.FIGURES_DIR / "mitbih_class_counts.png",
-    )
+    save_class_counts(y_train, config.FIGURES_DIR / "mitbih_class_counts.png")
     save_examples_per_class(
         x_train,
         y_train,

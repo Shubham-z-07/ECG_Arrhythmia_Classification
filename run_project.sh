@@ -4,22 +4,26 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_ROOT"
 
-if [[ ! -f "$PROJECT_ROOT/.venv/bin/activate" ]]; then
-    echo "Error: virtual environment not found at $PROJECT_ROOT/.venv" >&2
+PYTHON="$PROJECT_ROOT/.venv/bin/python"
+
+if [[ ! -x "$PYTHON" ]]; then
+    echo "Error: Python interpreter not found at $PYTHON" >&2
     echo "Create it with: python3 -m venv .venv" >&2
     exit 1
 fi
 
-source "$PROJECT_ROOT/.venv/bin/activate"
+"$PYTHON" -m src.data.validate_data
 
-python -m src.data.validate_data
+"$PYTHON" -m src.data.split_data
 
-python -m src.data.split_data
+"$PYTHON" -m src.signal_processing.feature_pipeline
 
-python -m src.signal_processing.feature_pipeline
+"$PYTHON" -m src.ml_models.train_models
 
-python -m src.ml_models.train_models
+"$PYTHON" -m src.deep_learning.train
 
-python -m src.models.sanity_checks
+"$PYTHON" -m src.models.final_evaluation
 
-python -m src.ml_models.final_report
+"$PYTHON" -m src.models.sanity_checks
+
+"$PYTHON" -m src.ml_models.final_report

@@ -61,8 +61,6 @@ def main() -> None:
 
     np.save(config.X_TRAIN_ZSCORE_NPY, per_beat_zscore(x_train))
     np.save(config.X_VAL_ZSCORE_NPY, per_beat_zscore(x_val))
-    np.save(config.X_TEST_ZSCORE_NPY, per_beat_zscore(x_test))
-
     np.save(config.TRAIN_INDICES_NPY, train_idx)
     np.save(config.VAL_INDICES_NPY, val_idx)
 
@@ -70,7 +68,6 @@ def main() -> None:
         [
             describe_waveforms("train", x_train),
             describe_waveforms("validation", x_val),
-            describe_waveforms("test", x_test),
         ]
     )
     summary.to_csv(config.TABLES_DIR / "processed_split_summary.csv", index=False)
@@ -79,7 +76,6 @@ def main() -> None:
         [
             {"split": "train", **class_distribution(y_train)},
             {"split": "validation", **class_distribution(y_val)},
-            {"split": "test", **class_distribution(y_test)},
         ]
     ).fillna(0)
     split_counts.to_csv(config.TABLES_DIR / "processed_split_class_counts.csv", index=False)

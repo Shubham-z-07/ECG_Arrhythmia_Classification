@@ -37,7 +37,7 @@ def save_confusion_matrix(
 def save_metric_barplot(summary: pd.DataFrame, output_path) -> None:
     plot_df = summary.melt(
         id_vars=["model", "split"],
-        value_vars=["accuracy", "macro_f1", "weighted_f1"],
+        value_vars=["macro_f1", "balanced_accuracy", "accuracy", "weighted_f1"],
         var_name="metric",
         value_name="score",
     )
@@ -45,8 +45,8 @@ def save_metric_barplot(summary: pd.DataFrame, output_path) -> None:
     sns.barplot(data=plot_df, x="model", y="score", hue="metric", ax=ax)
     ax.set_ylim(0, 1)
     ax.set_xlabel("")
-    ax.set_ylabel("Score")
-    ax.set_title("Classical model metrics")
+    ax.set_ylabel("Validation score")
+    ax.set_title("Classical validation candidates")
     ax.tick_params(axis="x", rotation=25)
     fig.tight_layout()
     fig.savefig(output_path, dpi=160)

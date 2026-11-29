@@ -22,6 +22,14 @@ RANDOM_SEED = 42
 VALIDATION_SIZE = 0.20
 LABEL_COLUMN_INDEX = -1
 EXPECTED_NUM_CLASSES = 5
+MITBIH_CLASS_LABELS = ["N", "S", "V", "F", "Q"]
+MITBIH_CLASS_NAMES = [
+	"Normal beat",
+	"Supraventricular ectopic beat",
+	"Ventricular ectopic beat",
+	"Fusion beat",
+	"Unknown beat",
+]
 
 X_TRAIN_RAW_NPY = PROCESSED_DATA_DIR / "x_train_raw.npy"
 Y_TRAIN_NPY = PROCESSED_DATA_DIR / "y_train.npy"
@@ -39,12 +47,24 @@ VAL_INDICES_NPY = PROCESSED_DATA_DIR / "val_indices.npy"
 
 FEATURES_TRAIN_NPY = PROCESSED_DATA_DIR / "features_train.npy"
 FEATURES_VAL_NPY = PROCESSED_DATA_DIR / "features_val.npy"
-FEATURES_TEST_NPY = PROCESSED_DATA_DIR / "features_test.npy"
 FEATURE_NAMES_TXT = PROCESSED_DATA_DIR / "feature_names.txt"
 
 CLASSICAL_MODEL_SUMMARY_CSV = METRICS_DIR / "classical_model_summary.csv"
 CLASSICAL_PER_CLASS_CSV = METRICS_DIR / "classical_per_class_metrics.csv"
 CLASSICAL_TUNING_CSV = METRICS_DIR / "classical_validation_tuning.csv"
+
+DEEP_LEARNING_VALIDATION_METRICS_CSV = METRICS_DIR / "deep_learning_validation_metrics.csv"
+DEEP_LEARNING_VALIDATION_PER_CLASS_CSV = METRICS_DIR / "deep_learning_validation_per_class_metrics.csv"
+DEEP_LEARNING_HISTORY_CSV = METRICS_DIR / "deep_learning_training_history.csv"
+DEEP_LEARNING_EXPERIMENT_JSON = METRICS_DIR / "deep_learning_experiment.json"
+MODEL_CANDIDATE_VALIDATION_CSV = METRICS_DIR / "model_candidate_validation_metrics.csv"
+SELECTED_MODEL_JSON = METRICS_DIR / "selected_model.json"
+FINAL_TEST_METRICS_CSV = METRICS_DIR / "final_test_metrics.csv"
+FINAL_TEST_PER_CLASS_CSV = METRICS_DIR / "final_test_per_class_metrics.csv"
+FINAL_TEST_CONFUSION_CSV = METRICS_DIR / "final_test_confusion_matrix.csv"
+FINAL_TEST_CONFIDENCE_INTERVALS_CSV = METRICS_DIR / "final_test_confidence_intervals.csv"
+FINAL_TEST_SCORE_MATRIX_CSV = METRICS_DIR / "final_test_scores.csv"
+FINAL_TEST_CURVE_POINTS_CSV = METRICS_DIR / "final_test_curve_points.csv"
 
 SANITY_SPLIT_CHECKS_CSV = METRICS_DIR / "sanity_split_checks.csv"
 SANITY_SHUFFLED_LABELS_CSV = METRICS_DIR / "sanity_shuffled_labels.csv"

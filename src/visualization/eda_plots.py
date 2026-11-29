@@ -3,22 +3,18 @@ import seaborn as sns
 from matplotlib import pyplot as plt
 
 
-def save_class_counts(y_train: np.ndarray, y_test: np.ndarray, output_path) -> None:
-    labels = sorted(set(y_train.tolist()) | set(y_test.tolist()))
+def save_class_counts(y_train: np.ndarray, output_path) -> None:
+    labels = sorted(set(y_train.tolist()))
     train_counts = [int(np.sum(y_train == label)) for label in labels]
-    test_counts = [int(np.sum(y_test == label)) for label in labels]
 
-    fig, ax = plt.subplots(figsize=(8, 5))
+    fig, ax = plt.subplots(figsize=(8, 4))
     x = np.arange(len(labels))
-    width = 0.38
-    ax.bar(x - width / 2, train_counts, width, label="train")
-    ax.bar(x + width / 2, test_counts, width, label="test")
+    ax.bar(x, train_counts, label="training")
     ax.set_xticks(x)
     ax.set_xticklabels([str(label) for label in labels])
     ax.set_xlabel("Class")
     ax.set_ylabel("Count")
-    ax.set_title("MIT-BIH class distribution")
-    ax.legend()
+    ax.set_title("MIT-BIH training class distribution")
     fig.tight_layout()
     fig.savefig(output_path, dpi=160)
     plt.close(fig)

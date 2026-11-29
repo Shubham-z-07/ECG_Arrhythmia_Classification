@@ -6,6 +6,9 @@ matplotlib==3.11.2
 seaborn==0.13.2
 xgboost==3.4.1
 joblib==1.6.0
+torch>=2.2,<3.0
 jupyterlab==4.6.4
 ipykernel==7.3.0
+python-pptx==1.0.2
+PyMuPDF==1.28.2
 #python>=3.11.6

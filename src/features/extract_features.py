@@ -118,11 +118,10 @@ def extract_features(x: np.ndarray, apply_filter: bool = True) -> tuple[np.ndarr
     return values, names
 
 
-def load_processed_waveforms() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def load_processed_waveforms() -> tuple[np.ndarray, np.ndarray]:
     return (
         np.load(config.X_TRAIN_RAW_NPY),
         np.load(config.X_VAL_RAW_NPY),
-        np.load(config.X_TEST_RAW_NPY),
     )
 
 
@@ -130,24 +129,21 @@ def save_feature_outputs() -> None:
     config.PROCESSED_DATA_DIR.mkdir(parents=True, exist_ok=True)
     config.TABLES_DIR.mkdir(parents=True, exist_ok=True)
 
-    x_train, x_val, x_test = load_processed_waveforms()
+    x_train, x_val = load_processed_waveforms()
     features_train, names = extract_features(x_train)
     features_val, names_val = extract_features(x_val)
-    features_test, names_test = extract_features(x_test)
 
-    if names != names_val or names != names_test:
+    if names != names_val:
         raise RuntimeError("Feature names differ across splits.")
 
     np.save(config.FEATURES_TRAIN_NPY, features_train)
     np.save(config.FEATURES_VAL_NPY, features_val)
-    np.save(config.FEATURES_TEST_NPY, features_test)
     config.FEATURE_NAMES_TXT.write_text("\n".join(names) + "\n", encoding="utf-8")
 
     summary = pd.DataFrame(
         [
             {"split": "train", "rows": features_train.shape[0], "features": features_train.shape[1]},
             {"split": "validation", "rows": features_val.shape[0], "features": features_val.shape[1]},
-            {"split": "test", "rows": features_test.shape[0], "features": features_test.shape[1]},
         ]
     )
     summary.to_csv(config.TABLES_DIR / "feature_matrix_summary.csv", index=False)

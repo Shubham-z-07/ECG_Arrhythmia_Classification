@@ -1,0 +1,32 @@
+{
+  "created_utc": "2026-10-11T18:15:27.889478+00:00",
+  "random_seed": 42,
+  "device": "cpu",
+  "input_length": 187,
+  "num_classes": 5,
+  "class_labels": [
+    "N",
+    "S",
+    "V",
+    "F",
+    "Q"
+  ],
+  "dataset_sizes": {
+    "train": 70043,
+    "validation": 17511
+  },
+  "training": {
+    "max_epochs": 25,
+    "batch_size": 256,
+    "early_stopping_patience": 5,
+    "learning_rate": 0.001,
+    "optimizer": "AdamW",
+    "class_weighting": "square-root inverse frequency",
+    "augmentation": "random amplitude scaling and additive Gaussian noise",
+    "selection_metric": "validation macro F1"
+  },
+  "candidate_models": [
+    "residual_cnn_1d",
+    "ecg_transformer"
+  ]
+}

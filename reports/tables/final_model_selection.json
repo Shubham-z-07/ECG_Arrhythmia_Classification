@@ -1,0 +1,15 @@
+{
+  "model": "residual_cnn_1d",
+  "family": "deep_learning",
+  "selected_at_utc": "2026-10-11T18:17:29.704965+00:00",
+  "validation_rank": 1,
+  "candidate_count": 6,
+  "selection_metric": "validation_macro_f1",
+  "validation_macro_f1": 0.9300931519060852,
+  "validation_accuracy": 0.9880075381188969,
+  "validation_balanced_accuracy": 0.9382549945581696,
+  "model_parameters": {},
+  "checkpoint": "models/checkpoints/residual_cnn_1d.pt",
+  "checkpoint_sha256": "faa2bc28d8e5640423f5d00a15efb2ac980958c091e1b8cd23e2c76d9d389deb",
+  "random_seed": 42
+}

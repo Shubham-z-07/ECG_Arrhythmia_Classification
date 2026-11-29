@@ -1,0 +1,2 @@
+model,split,accuracy,balanced_accuracy,macro_f1,weighted_f1,matthews_corrcoef,cohen_kappa,family,selection_metric,validation_macro_f1,score_kind,macro_roc_auc_ovr,macro_average_precision_ovr,log_loss,multiclass_brier_score
+residual_cnn_1d,test,0.9871642609172301,0.9260643530821211,0.9273269774667965,0.9870998498444662,0.9576856235966569,0.9576671094208988,deep_learning,validation_macro_f1,0.9300931519060852,probability,0.9931225890205674,0.957910013060441,0.05629521235823631,0.02137048540392774
