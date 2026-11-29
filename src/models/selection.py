@@ -3,7 +3,8 @@
 from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
+
+import numpy as np
 
 import pandas as pd
 
@@ -16,12 +17,19 @@ def rank_validation_candidates() -> pd.DataFrame:
     candidates = pd.concat([classical, deep_learning], ignore_index=True, sort=False)
     if candidates.empty:
         raise ValueError("No validation-scored model candidates were found.")
-    if not candidates["split"].eq("validation").all():
-        raise ValueError("Candidate selection accepts validation metrics only.")
-    required_columns = {"model", "family", "macro_f1", "accuracy", "weighted_f1"}
+    metrics = ["macro_f1", "accuracy", "weighted_f1", "balanced_accuracy"]
+    required_columns = {"model", "family", "split", *metrics}
     missing_columns = required_columns.difference(candidates.columns)
     if missing_columns:
         raise ValueError(f"Candidate metrics are missing columns: {sorted(missing_columns)}")
+
+    if not candidates["split"].eq("validation").all():
+        raise ValueError("Candidate selection accepts validation metrics only.")
+    if candidates["model"].duplicated().any() or not candidates["family"].isin(["classical", "deep_learning"]).all():
+        raise ValueError("Each candidate must have a unique name and a recognized model family.")
+    scores = candidates[metrics].to_numpy()
+    if not (np.isfinite(scores) & (scores >= 0) & (scores <= 1)).all():
+        raise ValueError("Candidate ranking metrics must be finite scores between zero and one.")
 
     ranked = candidates.sort_values(
         ["macro_f1", "accuracy", "model"],
@@ -45,6 +53,8 @@ def rank_validation_candidates() -> pd.DataFrame:
         model_parameters = raw_params
     else:
         model_parameters = {}
+    with checkpoint_path.open("rb") as checkpoint:
+        checkpoint_sha256 = hashlib.file_digest(checkpoint, "sha256").hexdigest()
     selection = {
         "model": str(winner["model"]),
         "family": str(winner["family"]),
@@ -57,7 +67,7 @@ def rank_validation_candidates() -> pd.DataFrame:
         "validation_balanced_accuracy": float(winner.get("balanced_accuracy", float("nan"))),
         "model_parameters": model_parameters,
         "checkpoint": checkpoint_relative_path.as_posix(),
-        "checkpoint_sha256": hashlib.sha256(checkpoint_path.read_bytes()).hexdigest(),
+        "checkpoint_sha256": checkpoint_sha256,
         "random_seed": config.RANDOM_SEED,
     }
     config.SELECTED_MODEL_JSON.write_text(json.dumps(selection, indent=2), encoding="utf-8")

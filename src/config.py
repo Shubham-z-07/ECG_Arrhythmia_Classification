@@ -22,6 +22,7 @@ RANDOM_SEED = 42
 VALIDATION_SIZE = 0.20
 LABEL_COLUMN_INDEX = -1
 EXPECTED_NUM_CLASSES = 5
+ECG_BEAT_LENGTH = 187
 MITBIH_CLASS_LABELS = ["N", "S", "V", "F", "Q"]
 MITBIH_CLASS_NAMES = [
 	"Normal beat",
@@ -51,7 +52,7 @@ FEATURE_NAMES_TXT = PROCESSED_DATA_DIR / "feature_names.txt"
 
 CLASSICAL_MODEL_SUMMARY_CSV = METRICS_DIR / "classical_model_summary.csv"
 CLASSICAL_PER_CLASS_CSV = METRICS_DIR / "classical_per_class_metrics.csv"
-CLASSICAL_TUNING_CSV = METRICS_DIR / "classical_validation_tuning.csv"
+CLASSICAL_TUNING_CSV = METRICS_DIR / "classical_cross_validation_tuning.csv"
 
 DEEP_LEARNING_VALIDATION_METRICS_CSV = METRICS_DIR / "deep_learning_validation_metrics.csv"
 DEEP_LEARNING_VALIDATION_PER_CLASS_CSV = METRICS_DIR / "deep_learning_validation_per_class_metrics.csv"

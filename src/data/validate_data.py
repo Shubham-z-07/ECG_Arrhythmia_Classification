@@ -8,8 +8,9 @@ from src.data.load_data import read_heartbeat_csv, split_features_labels
 from src.visualization.eda_plots import save_class_counts, save_examples_per_class, save_mean_waveforms
 
 
-def summarize_csv(path: Path) -> dict:
-    df = read_heartbeat_csv(path)
+def summarize_csv(path: Path, df: pd.DataFrame | None = None) -> dict:
+    if df is None:
+        df = read_heartbeat_csv(path)
     x, y = split_features_labels(df)
     unique_labels = np.unique(y)
 
@@ -48,18 +49,13 @@ def main() -> None:
     config.TABLES_DIR.mkdir(parents=True, exist_ok=True)
     config.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
-    raw_csvs = sorted(config.RAW_DATA_DIR.glob("*.csv"))
-    if not raw_csvs:
-        raise FileNotFoundError(f"No CSV files found in {config.RAW_DATA_DIR}")
-
-    summary_df = pd.DataFrame([summarize_csv(path) for path in raw_csvs]).fillna(0)
-    summary_path = config.TABLES_DIR / "raw_dataset_summary.csv"
-    summary_df.to_csv(summary_path, index=False)
-
     train_df = read_heartbeat_csv(config.MITBIH_TRAIN_CSV)
-    test_df = read_heartbeat_csv(config.MITBIH_TEST_CSV)
+    train_summary = summarize_csv(config.MITBIH_TRAIN_CSV, train_df)
     x_train, y_train = split_features_labels(train_df)
-    x_test, y_test = split_features_labels(test_df)
+    del train_df
+    test_summary = summarize_csv(config.MITBIH_TEST_CSV)
+    summary_df = pd.DataFrame([train_summary, test_summary])
+    summary_df.to_csv(config.TABLES_DIR / "raw_dataset_summary.csv", index=False)
 
     class_dist = build_class_distribution(y_train)
     class_dist_path = config.TABLES_DIR / "mitbih_class_distribution.csv"

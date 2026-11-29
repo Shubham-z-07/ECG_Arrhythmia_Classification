@@ -1,4 +1,5 @@
 import json
+import os
 from dataclasses import dataclass
 
 import joblib
@@ -7,14 +8,16 @@ import pandas as pd
 from sklearn.base import BaseEstimator, clone
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import ParameterGrid
+from sklearn.model_selection import ParameterGrid, StratifiedKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import LinearSVC
 from sklearn.utils.class_weight import compute_sample_weight
 
 from src import config
+from src.features.extract_features import extract_features
 from src.models.evaluate import confusion_matrix_df, metric_summary, per_class_metrics
+from src.models.morphology_forest import MorphologyRandomForestClassifier
 from src.visualization.result_plots import save_confusion_matrix, save_metric_barplot
 
 try:
@@ -29,6 +32,8 @@ class ModelSpec:
     estimator: BaseEstimator
     param_grid: list[dict]
     uses_sample_weight: bool = False
+    cv_splits: int = 3
+    cv_n_estimators: int | None = None
 
 
 def load_features() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -40,7 +45,17 @@ def load_features() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     )
 
 
-def model_specs() -> list[ModelSpec]:
+def model_specs(feature_names: list[str] | None = None) -> list[ModelSpec]:
+    jobs = max(1, int(os.environ.get("ECG_CLASSICAL_JOBS", "3")))
+    if feature_names is None:
+        _, feature_names = extract_features(np.zeros((1, config.ECG_BEAT_LENGTH), dtype=np.float32))
+    template_columns = tuple(
+        index for index, name in enumerate(feature_names) if name.startswith("template_sample_")
+    )
+    forest_grid = [
+        {"max_features": ["sqrt"], "min_samples_leaf": [1], "class_weight": [None, "balanced_subsample"]},
+        {"max_features": [0.05], "min_samples_leaf": [2], "class_weight": [None]},
+    ]
     specs = [
         ModelSpec(
             name="logistic_regression",
@@ -50,18 +65,14 @@ def model_specs() -> list[ModelSpec]:
                     (
                         "model",
                         LogisticRegression(
-                            class_weight="balanced",
-                            max_iter=3000,
+                            max_iter=800,
+                            tol=1e-3,
                             random_state=config.RANDOM_SEED,
                         ),
                     ),
                 ]
             ),
-            param_grid=[
-                {"model__C": [0.1]},
-                {"model__C": [1.0]},
-                {"model__C": [3.0]},
-            ],
+            param_grid=[{"model__C": [0.1, 1.0], "model__class_weight": [None, "balanced"]}],
         ),
         ModelSpec(
             name="linear_svm",
@@ -71,31 +82,30 @@ def model_specs() -> list[ModelSpec]:
                     (
                         "model",
                         LinearSVC(
-                            class_weight="balanced",
-                            max_iter=8000,
+                            dual=False,
+                            max_iter=2000,
                             random_state=config.RANDOM_SEED,
                         ),
                     ),
                 ]
             ),
-            param_grid=[
-                {"model__C": [0.1]},
-                {"model__C": [1.0]},
-            ],
+            param_grid=[{"model__C": [0.1, 1.0], "model__class_weight": [None, "balanced"]}],
+        ),
+        ModelSpec(
+            name="random_forest_features",
+            estimator=RandomForestClassifier(
+                n_estimators=96, max_samples=0.70, n_jobs=jobs, random_state=config.RANDOM_SEED
+            ),
+            param_grid=forest_grid[:1],
+            cv_n_estimators=32,
         ),
         ModelSpec(
             name="random_forest",
-            estimator=RandomForestClassifier(
-                n_estimators=250,
-                class_weight="balanced_subsample",
-                n_jobs=-1,
-                random_state=config.RANDOM_SEED,
+            estimator=MorphologyRandomForestClassifier(
+                template_columns, n_estimators=128, max_samples=0.70, n_jobs=jobs, random_state=config.RANDOM_SEED
             ),
-            param_grid=[
-                {"max_depth": [12], "min_samples_leaf": [1]},
-                {"max_depth": [18], "min_samples_leaf": [1]},
-                {"max_depth": [None], "min_samples_leaf": [1]},
-            ],
+            param_grid=forest_grid,
+            cv_n_estimators=32,
         ),
     ]
 
@@ -107,16 +117,16 @@ def model_specs() -> list[ModelSpec]:
                     objective="multi:softprob",
                     num_class=config.EXPECTED_NUM_CLASSES,
                     eval_metric="mlogloss",
-                    n_estimators=250,
+                    n_estimators=240,
                     subsample=0.9,
                     colsample_bytree=0.9,
                     tree_method="hist",
-                    n_jobs=-1,
+                    n_jobs=jobs,
                     random_state=config.RANDOM_SEED,
                 ),
                 param_grid=[
-                    {"max_depth": [3], "learning_rate": [0.08]},
-                    {"max_depth": [5], "learning_rate": [0.06]},
+                    {"max_depth": [5], "learning_rate": [0.08], "sample_weight_power": [0.0, 0.5]},
+                    {"max_depth": [7], "learning_rate": [0.06], "sample_weight_power": [0.5]},
                 ],
                 uses_sample_weight=True,
             )
@@ -130,42 +140,94 @@ def fit_with_optional_weights(
     x: np.ndarray,
     y: np.ndarray,
     uses_sample_weight: bool,
+    sample_weight_power: float = 1.0,
 ) -> BaseEstimator:
-    if uses_sample_weight:
-        sample_weight = compute_sample_weight(class_weight="balanced", y=y)
-        estimator.fit(x, y, sample_weight=sample_weight)
+    if uses_sample_weight and sample_weight_power:
+        sample_weight = compute_sample_weight(class_weight="balanced", y=y) ** sample_weight_power
+        estimator.fit(x, y, sample_weight=sample_weight / sample_weight.mean())
     else:
         estimator.fit(x, y)
     return estimator
+
+
+def _fit_candidate(
+    spec: ModelSpec, params: dict, x: np.ndarray, y: np.ndarray, *, cross_validation: bool = False
+) -> BaseEstimator:
+    estimator_params = params.copy()
+    if cross_validation and spec.cv_n_estimators is not None:
+        estimator_params["n_estimators"] = spec.cv_n_estimators
+    weight_power = estimator_params.pop("sample_weight_power", 1.0)
+    estimator = clone(spec.estimator).set_params(**estimator_params)
+    return fit_with_optional_weights(estimator, x, y, spec.uses_sample_weight, weight_power)
 
 
 def select_model(
     spec: ModelSpec,
     x_train: np.ndarray,
     y_train: np.ndarray,
-    x_val: np.ndarray,
-    y_val: np.ndarray,
 ) -> tuple[BaseEstimator, dict, list[dict]]:
-    best_model = None
+    if spec.cv_splits < 2:
+        raise ValueError("Cross-validation requires at least two folds.")
+    _, class_counts = np.unique(y_train, return_counts=True)
+    if len(class_counts) < 2:
+        raise ValueError("Cross-validation requires at least two classes.")
+    if class_counts.min() < spec.cv_splits:
+        raise ValueError("Each class must have at least one sample per cross-validation fold.")
+
+    cross_validator = StratifiedKFold(
+        n_splits=spec.cv_splits,
+        shuffle=True,
+        random_state=config.RANDOM_SEED,
+    )
     best_params = None
     best_macro_f1 = -np.inf
     tuning_rows = []
 
+    splits = list(cross_validator.split(x_train, y_train))
     for params in ParameterGrid(spec.param_grid):
-        estimator = clone(spec.estimator).set_params(**params)
-        estimator = fit_with_optional_weights(estimator, x_train, y_train, spec.uses_sample_weight)
-        pred_val = estimator.predict(x_val)
-        scores = metric_summary(y_val, pred_val, spec.name, "validation")
-        scores["params"] = json.dumps(params, sort_keys=True)
-        tuning_rows.append(scores)
+        fold_scores = []
+        for train_indices, validation_indices in splits:
+            estimator = _fit_candidate(
+                spec, params, x_train[train_indices], y_train[train_indices], cross_validation=True
+            )
+            predictions = estimator.predict(x_train[validation_indices])
+            fold_scores.append(
+                metric_summary(
+                    y_train[validation_indices],
+                    predictions,
+                    spec.name,
+                    "cross_validation",
+                )
+            )
 
-        if scores["macro_f1"] > best_macro_f1:
-            best_macro_f1 = scores["macro_f1"]
+        scores = pd.DataFrame(fold_scores)
+        row = {
+            "model": spec.name,
+            "split": "cross_validation",
+            "cv_folds": spec.cv_splits,
+            "cv_n_estimators": spec.cv_n_estimators,
+            "params": json.dumps(params, sort_keys=True),
+        }
+        for metric in (
+            "accuracy",
+            "balanced_accuracy",
+            "macro_f1",
+            "weighted_f1",
+            "matthews_corrcoef",
+            "cohen_kappa",
+        ):
+            row[metric] = float(scores[metric].mean())
+            row[f"{metric}_std"] = float(scores[metric].std(ddof=0))
+        tuning_rows.append(row)
+        print(f"{spec.name} CV macro F1={row['macro_f1']:.4f} for {row['params']}", flush=True)
+
+        if row["macro_f1"] > best_macro_f1:
+            best_macro_f1 = row["macro_f1"]
             best_params = params
-            best_model = estimator
 
-    if best_model is None or best_params is None:
-        raise RuntimeError(f"No model was selected for {spec.name}.")
+    if best_params is None:
+        raise RuntimeError(f"No parameters were selected for {spec.name}.")
+    best_model = _fit_candidate(spec, best_params, x_train, y_train)
     return best_model, best_params, tuning_rows
 
 
@@ -198,13 +260,22 @@ def main() -> None:
     config.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
     x_train, y_train, x_val, y_val = load_features()
+    feature_names = config.FEATURE_NAMES_TXT.read_text(encoding="utf-8").splitlines()
+    if (
+        x_train.shape != (len(y_train), len(feature_names))
+        or x_val.shape != (len(y_val), len(feature_names))
+        or not any(name.startswith("template_sample_") for name in feature_names)
+    ):
+        raise ValueError("Regenerate the current train and validation features before training.")
 
     validation_rows = []
     validation_per_class = []
     all_tuning_rows = []
 
-    for spec in model_specs():
-        model, best_params, tuning_rows = select_model(spec, x_train, y_train, x_val, y_val)
+    specs = model_specs(feature_names)
+    for spec in specs:
+        model, best_params, tuning_rows = select_model(spec, x_train, y_train)
+        model.ecg_feature_names_ = tuple(feature_names)
         all_tuning_rows.extend(tuning_rows)
         validation_row, per_class = evaluate_validation_candidate(
             model,
@@ -215,7 +286,8 @@ def main() -> None:
         )
         validation_rows.append(validation_row)
         validation_per_class.append(per_class)
-        joblib.dump(model, config.CHECKPOINTS_DIR / f"{spec.name}.joblib")
+        joblib.dump(model, config.CHECKPOINTS_DIR / f"{spec.name}.joblib", compress=3)
+        print(f"{spec.name} validation macro F1={validation_row['macro_f1']:.4f}", flush=True)
 
     summary = pd.DataFrame(validation_rows).sort_values("macro_f1", ascending=False)
     per_class = pd.concat(validation_per_class, ignore_index=True)

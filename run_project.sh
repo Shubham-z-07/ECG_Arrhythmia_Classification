@@ -5,6 +5,8 @@ PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_ROOT"
 
 PYTHON="$PROJECT_ROOT/.venv/bin/python"
+export MPLBACKEND="${MPLBACKEND:-Agg}"
+export OPENBLAS_NUM_THREADS="${ECG_BLAS_THREADS:-1}"
 
 if [[ ! -x "$PYTHON" ]]; then
     echo "Error: Python interpreter not found at $PYTHON" >&2
@@ -19,6 +21,8 @@ fi
 "$PYTHON" -m src.signal_processing.feature_pipeline
 
 "$PYTHON" -m src.ml_models.train_models
+
+"$PYTHON" -m src.models.ablation
 
 "$PYTHON" -m src.deep_learning.train
 

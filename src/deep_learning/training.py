@@ -11,6 +11,7 @@ import pandas as pd
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
+from sklearn.model_selection import train_test_split
 
 from src import config
 from src.deep_learning.models import MODEL_FACTORIES
@@ -120,15 +121,32 @@ def train_candidates(
         if not np.isin(labels, np.arange(config.EXPECTED_NUM_CLASSES)).all():
             raise ValueError(f"{split_name} labels must be in the configured class range.")
 
+    fit_indices, tuning_indices = train_test_split(
+        np.arange(len(y_train)),
+        test_size=0.1,
+        random_state=config.RANDOM_SEED,
+        stratify=y_train,
+    )
+    x_fit, y_fit = x_train[fit_indices], y_train[fit_indices]
+    x_tuning, y_tuning = x_train[tuning_indices], y_train[tuning_indices]
     train_loader = DataLoader(
-        BeatDataset(x_train, y_train, augment=True),
+        BeatDataset(x_fit, y_fit, augment=True),
         batch_size=batch_size,
         shuffle=True,
         generator=torch.Generator().manual_seed(config.RANDOM_SEED),
     )
-    validation_loader = DataLoader(BeatDataset(x_val, y_val), batch_size=batch_size, shuffle=False)
+    tuning_loader = DataLoader(
+        BeatDataset(x_tuning, y_tuning),
+        batch_size=batch_size,
+        shuffle=False,
+    )
+    validation_loader = DataLoader(
+        BeatDataset(x_val, y_val),
+        batch_size=batch_size,
+        shuffle=False,
+    )
 
-    class_counts = np.bincount(y_train, minlength=config.EXPECTED_NUM_CLASSES)
+    class_counts = np.bincount(y_fit, minlength=config.EXPECTED_NUM_CLASSES)
     if np.any(class_counts == 0):
         raise ValueError("Every configured class must occur in the training split.")
     class_weights = np.sqrt(class_counts.sum() / (len(class_counts) * class_counts))
@@ -150,51 +168,58 @@ def train_candidates(
         )
         best_macro_f1 = -1.0
         best_state = None
-        best_row = None
-        best_targets = None
-        best_predictions = None
         best_epoch = 0
         stale_epochs = 0
 
         for epoch in range(1, max_epochs + 1):
             train_metrics, _, _ = _run_epoch(model, train_loader, criterion, device, optimizer)
-            val_metrics, val_targets, val_predictions = _run_epoch(
-                model, validation_loader, criterion, device
+            tuning_metrics, _, _ = _run_epoch(
+                model, tuning_loader, criterion, device
             )
-            scheduler.step(val_metrics["macro_f1"])
+            scheduler.step(tuning_metrics["macro_f1"])
             row = {
                 "model": model_name,
                 "epoch": epoch,
                 "train_loss": train_metrics["loss"],
-                "validation_loss": val_metrics["loss"],
-                "validation_accuracy": val_metrics["accuracy"],
-                "validation_macro_f1": val_metrics["macro_f1"],
-                "validation_weighted_f1": val_metrics["weighted_f1"],
+                "tuning_loss": tuning_metrics["loss"],
+                "tuning_accuracy": tuning_metrics["accuracy"],
+                "tuning_macro_f1": tuning_metrics["macro_f1"],
+                "tuning_weighted_f1": tuning_metrics["weighted_f1"],
                 "learning_rate": optimizer.param_groups[0]["lr"],
             }
             history_rows.append(row)
             print(
                 f"{model_name} epoch {epoch:02d}: "
-                f"val_macro_f1={val_metrics['macro_f1']:.4f}, val_loss={val_metrics['loss']:.4f}"
+                f"tuning_macro_f1={tuning_metrics['macro_f1']:.4f}, "
+                f"tuning_loss={tuning_metrics['loss']:.4f}"
             )
 
-            if val_metrics["macro_f1"] > best_macro_f1:
-                best_macro_f1 = val_metrics["macro_f1"]
+            if tuning_metrics["macro_f1"] > best_macro_f1:
+                best_macro_f1 = tuning_metrics["macro_f1"]
                 best_state = deepcopy(model.state_dict())
-                best_row = metric_summary(val_targets, val_predictions, model_name, "validation")
-                best_row["loss"] = val_metrics["loss"]
                 best_epoch = epoch
-                best_targets = val_targets.copy()
-                best_predictions = val_predictions.copy()
                 stale_epochs = 0
             else:
                 stale_epochs += 1
                 if stale_epochs >= patience:
                     break
 
-        if best_state is None or best_row is None or best_targets is None or best_predictions is None:
+        if best_state is None:
             raise RuntimeError(f"Training did not produce a checkpoint for {model_name}.")
         model.load_state_dict(best_state)
+        validation_metrics, validation_targets, validation_predictions = _run_epoch(
+            model,
+            validation_loader,
+            criterion,
+            device,
+        )
+        best_row = metric_summary(
+            validation_targets,
+            validation_predictions,
+            model_name,
+            "validation",
+        )
+        best_row["loss"] = validation_metrics["loss"]
         torch.save(
             {
                 "model": model_name,
@@ -202,7 +227,7 @@ def train_candidates(
                 "model_state_dict": best_state,
                 "num_classes": config.EXPECTED_NUM_CLASSES,
                 "input_length": 187,
-                "best_validation_macro_f1": best_macro_f1,
+                "best_tuning_macro_f1": best_macro_f1,
                 "best_epoch": best_epoch,
                 "random_seed": config.RANDOM_SEED,
             },
@@ -211,12 +236,17 @@ def train_candidates(
         best_row["family"] = "deep_learning"
         best_row["best_epoch"] = best_epoch
         validation_rows.append(best_row)
-        per_class = per_class_metrics(best_targets, best_predictions, model_name, "validation")
+        per_class = per_class_metrics(
+            validation_targets,
+            validation_predictions,
+            model_name,
+            "validation",
+        )
         per_class["family"] = "deep_learning"
         validation_per_class_rows.append(per_class)
         matrix = confusion_matrix_df(
-            best_targets,
-            best_predictions,
+            validation_targets,
+            validation_predictions,
             labels=list(range(config.EXPECTED_NUM_CLASSES)),
         )
         matrix.to_csv(config.METRICS_DIR / f"{model_name}_validation_confusion_matrix.csv")
@@ -244,6 +274,12 @@ def train_candidates(
         "num_classes": config.EXPECTED_NUM_CLASSES,
         "class_labels": config.MITBIH_CLASS_LABELS,
         "dataset_sizes": {"train": len(y_train), "validation": len(y_val)},
+        "early_stopping_split": {
+            "source": "training partition only",
+            "fraction_of_training_partition": 0.1,
+            "fit_samples": len(y_fit),
+            "tuning_samples": len(y_tuning),
+        },
         "training": {
             "max_epochs": max_epochs,
             "batch_size": batch_size,
@@ -252,7 +288,8 @@ def train_candidates(
             "optimizer": "AdamW",
             "class_weighting": "square-root inverse frequency",
             "augmentation": "random amplitude scaling and additive Gaussian noise",
-            "selection_metric": "validation macro F1",
+            "early_stopping_metric": "internal training-partition tuning macro F1",
+            "candidate_comparison_split": "held-out validation",
         },
         "candidate_models": list(MODEL_FACTORIES),
     }

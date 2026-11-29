@@ -87,50 +87,60 @@ def bootstrap_metric_intervals(
     n_bootstrap: int = 1000,
     random_seed: int = 42,
 ) -> pd.DataFrame:
-    """Estimate stratified percentile intervals while preserving observed class support."""
+    labels = np.arange(config.EXPECTED_NUM_CLASSES)
+    matrix = confusion_matrix(y_true, y_pred, labels=labels)
+    return bootstrap_confusion_intervals(matrix, n_bootstrap, random_seed)
+
+
+def _confusion_scores(matrices: np.ndarray) -> dict[str, np.ndarray]:
+    support = matrices.sum(axis=-1)
+    predicted = matrices.sum(axis=-2)
+    correct = np.diagonal(matrices, axis1=-2, axis2=-1)
+    total = support.sum(axis=-1)
+    per_class_f1 = (2 * correct) / (support + predicted)
+    return {
+        "accuracy": correct.sum(axis=-1) / total,
+        "balanced_accuracy": (correct / support).mean(axis=-1),
+        "macro_f1": per_class_f1.mean(axis=-1),
+        "weighted_f1": (per_class_f1 * support).sum(axis=-1) / total,
+    }
+
+
+def bootstrap_confusion_intervals(
+    matrix: np.ndarray,
+    n_bootstrap: int = 1000,
+    random_seed: int = 42,
+) -> pd.DataFrame:
+    """Bootstrap confusion counts within each true class, preserving its support."""
+    matrix = np.asarray(matrix)
     if n_bootstrap < 1:
         raise ValueError("n_bootstrap must be positive.")
-    labels = np.arange(config.EXPECTED_NUM_CLASSES)
-    class_indices = [np.flatnonzero(y_true == label) for label in labels]
-    if any(len(indices) == 0 for indices in class_indices):
-        raise ValueError("Every configured class must be represented for stratified bootstrap intervals.")
+    if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]:
+        raise ValueError("A square confusion matrix is required.")
+    support = matrix.sum(axis=1)
+    if (matrix < 0).any() or (support == 0).any():
+        raise ValueError("Confusion counts must be nonnegative with support for every class.")
 
-    metric_values = {
-        "accuracy": [],
-        "balanced_accuracy": [],
-        "macro_f1": [],
-        "weighted_f1": [],
-    }
     rng = np.random.default_rng(random_seed)
-    for _ in range(n_bootstrap):
-        sample_indices = np.concatenate(
-            [rng.choice(indices, size=len(indices), replace=True) for indices in class_indices]
-        )
-        sampled_true = y_true[sample_indices]
-        sampled_pred = y_pred[sample_indices]
-        metric_values["accuracy"].append(accuracy_score(sampled_true, sampled_pred))
-        metric_values["balanced_accuracy"].append(
-            balanced_accuracy_score(sampled_true, sampled_pred)
-        )
-        metric_values["macro_f1"].append(
-            f1_score(sampled_true, sampled_pred, labels=labels, average="macro", zero_division=0)
-        )
-        metric_values["weighted_f1"].append(
-            f1_score(sampled_true, sampled_pred, labels=labels, average="weighted", zero_division=0)
-        )
-
-    point_estimates = metric_summary(y_true, y_pred, "selected_model", "test")
+    # Sampling confusion rows uses the same count distribution as resampling
+    # individual predicted labels within each observed true class.
+    samples = np.stack(
+        [rng.multinomial(int(count), row / count, size=n_bootstrap) for count, row in zip(support, matrix)],
+        axis=1,
+    )
+    estimates = _confusion_scores(matrix)
+    draws = _confusion_scores(samples)
     return pd.DataFrame(
         [
             {
                 "metric": metric,
-                "estimate": point_estimates[metric],
-                "ci_lower_95": np.quantile(values, 0.025),
-                "ci_upper_95": np.quantile(values, 0.975),
+                "estimate": estimate,
+                "ci_lower_95": np.quantile(draws[metric], 0.025),
+                "ci_upper_95": np.quantile(draws[metric], 0.975),
                 "n_bootstrap": n_bootstrap,
                 "method": "stratified percentile bootstrap",
                 "random_seed": random_seed,
             }
-            for metric, values in metric_values.items()
+            for metric, estimate in estimates.items()
         ]
     )

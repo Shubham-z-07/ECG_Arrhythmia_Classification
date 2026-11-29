@@ -1,9 +1,12 @@
 import numpy as np
 import pandas as pd
-from scipy import fft, signal, stats
+from scipy import fft, special
 
 from src import config
+from src.features.decomposition import active_lengths, decomposition_features, reflected_beats
+from src.features.morphology import morphology_features
 from src.features.signal_processing import butterworth_filter, dominant_peak_features
+from src.visualization.signal_plots import save_decomposition_plot
 
 
 def zero_crossing_rate(x: np.ndarray) -> np.ndarray:
@@ -15,18 +18,27 @@ def time_domain_features(x: np.ndarray) -> tuple[np.ndarray, list[str]]:
     diff = np.diff(x, axis=1)
     q25, q50, q75 = np.quantile(x, [0.25, 0.50, 0.75], axis=1)
 
+    # Standardize safely so a constant beat has finite higher moments.
+    centered = x - x.mean(axis=1, keepdims=True)
+    std = x.std(axis=1)
+    standardized = centered / np.where(std > 0, std, 1)[:, None]
+    n = x.shape[1]
+    skew = np.sqrt(n * (n - 1)) / (n - 2) * (standardized**3).mean(axis=1)
+    kurtosis = (n - 1) / ((n - 2) * (n - 3)) * (
+        (n + 1) * ((standardized**4).mean(axis=1) - 3) + 6
+    )
     values = np.column_stack(
         [
             x.mean(axis=1),
-            x.std(axis=1),
+            std,
             x.min(axis=1),
             x.max(axis=1),
             np.ptp(x, axis=1),
             q25,
             q50,
             q75,
-            stats.skew(x, axis=1, bias=False),
-            stats.kurtosis(x, axis=1, bias=False),
+            skew,
+            np.where(std > 0, kurtosis, 0),
             np.sum(x**2, axis=1),
             np.mean(np.abs(diff), axis=1),
             np.max(np.abs(diff), axis=1),
@@ -74,7 +86,7 @@ def frequency_domain_features(x: np.ndarray, fs: float = 125.0) -> tuple[np.ndar
     rolloff_idx = np.argmax(cumulative_power >= 0.85, axis=1)
     rolloff = freqs[rolloff_idx]
     dominant_freq = freqs[np.argmax(spectrum[:, 1:], axis=1) + 1]
-    spectral_entropy = stats.entropy(spectrum / total_power[:, None], axis=1)
+    spectral_entropy = special.entr(spectrum / total_power[:, None]).sum(axis=1)
 
     values = np.column_stack(
         band_values + [centroid, rolloff, dominant_freq, spectral_entropy]
@@ -105,17 +117,38 @@ def shape_features(x: np.ndarray) -> tuple[np.ndarray, list[str]]:
     return values.astype(np.float32), names
 
 
-def extract_features(x: np.ndarray, apply_filter: bool = True) -> tuple[np.ndarray, list[str]]:
-    filtered = butterworth_filter(x) if apply_filter else x.astype(np.float32, copy=False)
-
+def _feature_batch(
+    x: np.ndarray, apply_filter: bool, feature_set: str
+) -> tuple[np.ndarray, list[str]]:
+    filtered = butterworth_filter(x) if apply_filter else x
     blocks = [
         time_domain_features(filtered),
         frequency_domain_features(filtered),
         shape_features(filtered),
     ]
+    if feature_set == "advanced":
+        lengths = active_lengths(x)
+        extended = reflected_beats(x, lengths)
+        blocks.extend((morphology_features(extended, lengths), decomposition_features(extended, lengths)))
     values = np.column_stack([block[0] for block in blocks]).astype(np.float32)
     names = [name for block in blocks for name in block[1]]
     return values, names
+
+
+def extract_features(
+    x: np.ndarray, apply_filter: bool = True, feature_set: str = "advanced"
+) -> tuple[np.ndarray, list[str]]:
+    """Extract deterministic, row-local features with bounded working memory."""
+    x = np.asarray(x, dtype=np.float32)
+    if x.ndim != 2 or x.shape[1] != config.ECG_BEAT_LENGTH or not np.isfinite(x).all():
+        raise ValueError(f"Expected a finite matrix of {config.ECG_BEAT_LENGTH}-sample ECG beats.")
+    if feature_set not in {"legacy", "advanced"}:
+        raise ValueError(f"Unknown ECG feature set: {feature_set}")
+    batches = []
+    for start in range(0, max(len(x), 1), 512):
+        values, names = _feature_batch(x[start : start + 512], apply_filter, feature_set)
+        batches.append(values)
+    return np.concatenate(batches), names
 
 
 def load_processed_waveforms() -> tuple[np.ndarray, np.ndarray]:
@@ -128,6 +161,7 @@ def load_processed_waveforms() -> tuple[np.ndarray, np.ndarray]:
 def save_feature_outputs() -> None:
     config.PROCESSED_DATA_DIR.mkdir(parents=True, exist_ok=True)
     config.TABLES_DIR.mkdir(parents=True, exist_ok=True)
+    config.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
     x_train, x_val = load_processed_waveforms()
     features_train, names = extract_features(x_train)
@@ -147,6 +181,7 @@ def save_feature_outputs() -> None:
         ]
     )
     summary.to_csv(config.TABLES_DIR / "feature_matrix_summary.csv", index=False)
+    save_decomposition_plot(x_train, np.load(config.Y_TRAIN_NPY))
 
     print("Feature matrix summary")
     print(summary.to_string(index=False))

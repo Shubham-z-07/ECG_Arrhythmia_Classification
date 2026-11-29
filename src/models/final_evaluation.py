@@ -41,20 +41,23 @@ def _align_score_columns(scores: np.ndarray, classes: np.ndarray) -> np.ndarray:
 def _predict_classical(model, signals: np.ndarray) -> tuple[np.ndarray, np.ndarray, str]:
     classes = np.asarray(model.classes_)
     if hasattr(model, "predict_proba"):
-        score_matrix = _align_score_columns(model.predict_proba(signals), classes)
+        probabilities = model.predict_proba(signals)
+        predictions = classes[probabilities.argmax(axis=1)]
+        score_matrix = _align_score_columns(probabilities, classes)
         score_kind = "probability"
     elif hasattr(model, "decision_function"):
         decision_scores = np.asarray(model.decision_function(signals))
         if decision_scores.ndim == 1:
             decision_scores = np.column_stack([-decision_scores, decision_scores])
         score_matrix = _align_score_columns(decision_scores, classes)
+        predictions = model.predict(signals)
         score_kind = "decision_score"
     else:
         predictions = model.predict(signals)
         score_matrix = np.zeros((len(predictions), config.EXPECTED_NUM_CLASSES), dtype=np.float64)
         score_matrix[np.arange(len(predictions)), predictions.astype(int)] = 1.0
         score_kind = "hard_prediction"
-    return model.predict(signals), score_matrix, score_kind
+    return predictions, score_matrix, score_kind
 
 
 def _predict_deep_learning(
@@ -138,7 +141,7 @@ def _test_score_metrics(
 def _save_test_curves(curve_points: pd.DataFrame, model_name: str) -> None:
     figure, axes = plt.subplots(1, 2, figsize=(12, 5))
     for class_label, class_points in curve_points.groupby("class_label", sort=False):
-        roc_points = class_points[class_points["curve"] == "roc"].sort_values("x")
+        roc_points = class_points[class_points["curve"] == "roc"]
         pr_points = class_points[class_points["curve"] == "precision_recall"].sort_values("x")
         auc = float(np.trapezoid(roc_points["y"], roc_points["x"]))
         axes[0].plot(roc_points["x"], roc_points["y"], label=f"{class_label} (AUC {auc:.3f})")
@@ -168,7 +171,10 @@ def evaluate_selected_model() -> tuple[dict[str, object], pd.DataFrame]:
     if family == "classical":
         model = joblib.load(checkpoint_path)
         test_waveforms = np.load(config.X_TEST_RAW_NPY)
-        test_features, _ = extract_features(test_waveforms)
+        feature_set = "advanced" if hasattr(model, "ecg_feature_names_") else "legacy"
+        test_features, feature_names = extract_features(test_waveforms, feature_set=feature_set)
+        if tuple(feature_names) != getattr(model, "ecg_feature_names_", tuple(feature_names)):
+            raise ValueError("The selected checkpoint and test feature schema differ.")
         predictions, score_matrix, score_kind = _predict_classical(model, test_features)
     elif family == "deep_learning":
         x_test = np.load(config.X_TEST_RAW_NPY)

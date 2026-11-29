@@ -10,7 +10,16 @@ def read_heartbeat_csv(path: Path) -> pd.DataFrame:
     """Read a Kaggle heartbeat CSV with no header row."""
     if not path.exists():
         raise FileNotFoundError(f"Missing dataset file: {path}")
-    return pd.read_csv(path, header=None, dtype=np.float32)
+    frame = pd.read_csv(path, header=None, dtype=np.float32)
+    expected_columns = config.ECG_BEAT_LENGTH + 1
+    if frame.empty or frame.shape[1] != expected_columns:
+        raise ValueError(f"{path.name} must contain beats with {expected_columns} columns.")
+    if not np.isfinite(frame.to_numpy(copy=False)).all():
+        raise ValueError(f"{path.name} contains missing or non-finite values.")
+    labels = frame.iloc[:, config.LABEL_COLUMN_INDEX].to_numpy(copy=False)
+    if not np.isin(labels, np.arange(config.EXPECTED_NUM_CLASSES)).all():
+        raise ValueError(f"{path.name} contains labels outside the five MIT-BIH classes.")
+    return frame
 
 
 def split_features_labels(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
@@ -21,8 +30,6 @@ def split_features_labels(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
 
 
 def load_mitbih() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    train_df = read_heartbeat_csv(config.MITBIH_TRAIN_CSV)
-    test_df = read_heartbeat_csv(config.MITBIH_TEST_CSV)
-    x_train, y_train = split_features_labels(train_df)
-    x_test, y_test = split_features_labels(test_df)
+    x_train, y_train = split_features_labels(read_heartbeat_csv(config.MITBIH_TRAIN_CSV))
+    x_test, y_test = split_features_labels(read_heartbeat_csv(config.MITBIH_TEST_CSV))
     return x_train, y_train, x_test, y_test
