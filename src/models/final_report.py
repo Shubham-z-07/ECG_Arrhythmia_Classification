@@ -12,6 +12,17 @@ from src import config
 from src.models.evaluate import bootstrap_confusion_intervals
 
 
+MODEL_LABELS = {
+    "residual_cnn_1d": "Residual 1D CNN",
+    "xgboost": "XGBoost",
+    "random_forest": "Morphology Random Forest",
+    "random_forest_features": "Feature-only Random Forest",
+    "ecg_transformer": "ECG Transformer",
+    "logistic_regression": "Logistic Regression",
+    "linear_svm": "Linear SVM",
+}
+
+
 def _validation_diagnostics(candidates: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     per_class = pd.concat(
         [
@@ -67,7 +78,10 @@ def _plot_validation(candidates: pd.DataFrame, intervals: pd.DataFrame, per_clas
         axis.xaxis.set_major_formatter(mticker.PercentFormatter(xmax=1))
         axis.grid(axis="x", alpha=0.2)
         axis.spines[["top", "right", "left"]].set_visible(False)
-    axes[0].set_yticks(np.arange(len(order)), labels=order)
+    model_labels = [MODEL_LABELS.get(name, name) for name in order]
+    axes[0].set_yticks(np.arange(len(order)), labels=model_labels)
+    for axis in axes:
+        axis.tick_params(axis="y", length=0)
     axes[0].invert_yaxis()
     for label, family in zip(axes[0].get_yticklabels(), candidates["family"]):
         label.set_color(family_colors[family])
@@ -76,7 +90,7 @@ def _plot_validation(candidates: pd.DataFrame, intervals: pd.DataFrame, per_clas
     plt.close(figure)
 
     scores = per_class.pivot(index="model", columns="class_label", values="f1")
-    scores = scores.reindex(index=order, columns=config.MITBIH_CLASS_LABELS)
+    scores = scores.reindex(index=order, columns=config.MITBIH_CLASS_LABELS).rename(index=MODEL_LABELS)
     figure, axis = plt.subplots(figsize=(8, 4.7), layout="constrained")
     sns.heatmap(scores, ax=axis, annot=True, fmt=".3f", cmap="crest", vmin=0, vmax=1, cbar_kws={"label": "F1"})
     axis.set(title="Shared validation F1 by beat class", xlabel="MIT-BIH label", ylabel="")
@@ -132,7 +146,7 @@ def main() -> None:
     selected = test_metrics.iloc[0]
     print(
         f"Selected {selected['model']} ({selected['family']}) by validation macro F1 "
-        f"={selected['validation_macro_f1']:.4f}; checkpoint SHA-256="
+        f"={selected['validation_macro_f1']:.4f}. Checkpoint SHA-256="
         f"{selection['checkpoint_sha256']}"
     )
     print("Single held-out test result")

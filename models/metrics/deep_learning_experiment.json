@@ -1,5 +1,5 @@
 {
-  "created_utc": "2026-10-11T18:15:27.889478+00:00",
+  "created_utc": "2026-11-29T15:46:54.594558+00:00",
   "random_seed": 42,
   "device": "cpu",
   "input_length": 187,
@@ -15,6 +15,12 @@
     "train": 70043,
     "validation": 17511
   },
+  "early_stopping_split": {
+    "source": "training partition only",
+    "fraction_of_training_partition": 0.1,
+    "fit_samples": 63038,
+    "tuning_samples": 7005
+  },
   "training": {
     "max_epochs": 25,
     "batch_size": 256,
@@ -23,10 +29,31 @@
     "optimizer": "AdamW",
     "class_weighting": "square-root inverse frequency",
     "augmentation": "random amplitude scaling and additive Gaussian noise",
-    "selection_metric": "validation macro F1"
+    "early_stopping_metric": "internal training-partition tuning macro F1",
+    "candidate_comparison_split": "held-out validation"
   },
   "candidate_models": [
     "residual_cnn_1d",
     "ecg_transformer"
-  ]
+  ],
+  "transformer_patch_stride": 4,
+  "history_sources": {
+    "residual_cnn_1d": {
+      "source": "Retained console log from the completed residual CNN fit",
+      "epoch_metrics": [
+        "tuning_loss",
+        "tuning_macro_f1"
+      ],
+      "decimal_places": 4,
+      "checkpoint_selection": {
+        "model": "residual_cnn_1d",
+        "best_epoch": 24,
+        "best_tuning_macro_f1": 0.9241247863865005,
+        "completed_epochs": 25
+      }
+    },
+    "ecg_transformer": {
+      "source": "Structured training history"
+    }
+  }
 }

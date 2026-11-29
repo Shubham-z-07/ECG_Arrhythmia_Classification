@@ -18,7 +18,7 @@ Place `mitbih_train.csv` and `mitbih_test.csv` in `data/raw/`. The files contain
 
 ## Signal processing
 
-Each feature operation is deterministic and works on one beat at a time. Signal extraction fits no statistics across beats. The signal windows are measured from the dataset's beat start, so the window features describe morphology proxies. The dataset supplies neither sample-level delineation nor the adjacent beats required to measure R–R intervals.
+Each feature operation is deterministic and works on one beat at a time. Signal extraction fits no statistics across beats. The signal windows are measured from the dataset's beat start, so the window features describe morphology proxies. The dataset labels complete beats. Measuring R–R intervals would require the adjacent beats.
 
 | Feature block | Method | Information captured |
 |---|---|---|
@@ -58,15 +58,36 @@ The [feature ablation](reports/tables/random_forest_feature_ablation.csv) holds 
 4. Rank all seven candidates by validation macro F1, with accuracy and then model name as tie-breakers. Evaluate the selected checkpoint on the supplied held-out test split.
 5. Publish the leaderboard with per-class F1 and stratified beat-level bootstrap intervals. For each Random Forest comparison, resample both candidates' predictions on the same validation beats to estimate a paired macro-F1 difference. Publish held-out accuracy, macro F1, balanced accuracy, per-class sensitivity and specificity, ROC-AUC, average precision, and probability loss metrics for a probabilistic winner.
 
-Macro F1 gives each of the five labels equal weight. Classwise scores help expose models that classify the majority label well while missing supraventricular or fusion beats. The shuffled-label check and exact waveform overlap audit run after evaluation. This is a beat-level benchmark because the supplied data lacks patient identifiers. The same person may contribute beats to multiple splits, a limitation particularly relevant to template matching. Beat-level intervals do not measure uncertainty for unseen patients.
+Macro F1 gives each of the five labels equal weight. Classwise scores help expose models that classify the majority label well while missing supraventricular or fusion beats. The shuffled-label check and exact waveform overlap audit run after evaluation. This is a beat-level benchmark because the supplied data lacks patient identifiers. The same person may contribute beats to multiple splits, a limitation particularly relevant to template matching. The reported intervals quantify performance variation across beats in these splits.
 
 ## Results and artifacts
 
-Run the workflow below to regenerate the benchmark using the current pipeline. The tracked leaderboard and test report will be refreshed when the full-data run completes.
+The benchmark uses the shared validation set of 17,511 beats. Macro F1 determines the rank.
+
+| Rank | Candidate | Validation macro F1 | Balanced accuracy | Accuracy |
+|---:|---|---:|---:|---:|
+| 1 | Residual 1D CNN | 0.9321 | 0.9263 | 0.9881 |
+| 2 | XGBoost | 0.9284 | 0.9078 | 0.9866 |
+| 3 | Morphology-augmented Random Forest | 0.9237 | 0.9002 | 0.9848 |
+| 4 | Feature-only Random Forest | 0.8954 | 0.8425 | 0.9805 |
+| 5 | ECG Transformer | 0.8703 | 0.8957 | 0.9707 |
+| 6 | Logistic Regression | 0.8694 | 0.8299 | 0.9714 |
+| 7 | Linear SVM | 0.8548 | 0.8106 | 0.9717 |
+
+**Held-out test.** Residual 1D CNN reached macro F1 **0.9266** (95% interval 0.9153–0.9369), balanced accuracy **0.9174**, and accuracy **0.9867** on 21,892 beats.
+
+**Random Forest.** The paired validation difference versus the residual CNN was **−0.0084** macro F1 (95% interval −0.0194 to +0.0016). The feature-only forest scored 0.8693 with the legacy features and 0.8954 with all engineered features. Removing the Fourier block raised the score to 0.8972. Removing the spline block lowered it to 0.8940.
+
+The CNN validation metrics were reproduced from its saved checkpoint. The published CNN epoch history contains tuning macro F1 and tuning loss from the retained console log, rounded to four decimals. The Transformer has a structured epoch history.
+
+![Validation scores and confidence intervals](reports/figures/model_candidate_validation_comparison.png)
 
 | Artifact | Contents |
 |---|---|
 | [Candidate leaderboard](reports/tables/final_model_comparison.csv) | Shared-validation ranking across model families |
+| [Paired Random Forest comparisons](reports/tables/random_forest_paired_validation.csv) | Macro-F1 differences on the same validation beats |
+| [Validation per-class metrics](reports/tables/candidate_validation_per_class_metrics.csv) | Per-class results for all seven candidates |
+| [Feature ablation](reports/tables/random_forest_feature_ablation.csv) | Changes in feature-only forest macro F1 when feature blocks are removed |
 | [Selected checkpoint](reports/tables/final_model_selection.json) | Selection rule, checkpoint location, and SHA-256 checksum |
 | [Held-out metrics](reports/tables/final_selected_model_test_metrics.csv) | Test metrics for the checkpoint chosen on validation |
 | [Held-out per-class metrics](reports/tables/final_selected_model_per_class_metrics.csv) | Test precision, sensitivity, specificity, F1, and support |
