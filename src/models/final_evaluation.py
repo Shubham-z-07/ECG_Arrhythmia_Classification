@@ -26,6 +26,7 @@ from src.models.evaluate import (
     bootstrap_metric_intervals,
     confusion_matrix_df,
     metric_summary,
+    paired_macro_f1_interval,
     per_class_metrics,
 )
 from src.models.selection import load_selection, rank_validation_candidates
@@ -72,7 +73,10 @@ def _predict_deep_learning(
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
 
-    loader = DataLoader(BeatDataset(signals, np.zeros(len(signals), dtype=np.int64)), batch_size=512)
+    loader = DataLoader(
+        BeatDataset(signals, np.zeros(len(signals), dtype=np.int64)),
+        batch_size=checkpoint.get("validation_batch_size", 256),
+    )
     all_scores = []
     with torch.inference_mode():
         for batch_signals, _ in loader:
@@ -158,9 +162,59 @@ def _save_test_curves(curve_points: pd.DataFrame, model_name: str) -> None:
     plt.close(figure)
 
 
+def _classical_features_for_checkpoint(model, waveforms: np.ndarray) -> np.ndarray:
+    feature_set = "advanced" if hasattr(model, "ecg_feature_names_") else "legacy"
+    features, feature_names = extract_features(waveforms, feature_set=feature_set)
+    if tuple(feature_names) != getattr(model, "ecg_feature_names_", tuple(feature_names)):
+        raise ValueError("The checkpoint and ECG feature schema differ.")
+    return features
+
+
+def _save_random_forest_validation_comparisons(ranked: pd.DataFrame) -> None:
+    if "random_forest" not in ranked["model"].to_numpy():
+        return
+
+    signals = np.load(config.X_VAL_RAW_NPY)
+    targets = np.load(config.Y_VAL_NPY)
+    names = tuple(config.FEATURE_NAMES_TXT.read_text(encoding="utf-8").splitlines())
+    shared_features = np.load(config.FEATURES_VAL_NPY)
+    predictions = {}
+    for row in ranked.itertuples(index=False):
+        if row.family == "deep_learning":
+            path = config.CHECKPOINTS_DIR / f"{row.model}.pt"
+            labels, _, _ = _predict_deep_learning(row.model, str(path), signals)
+        else:
+            model = joblib.load(config.CHECKPOINTS_DIR / f"{row.model}.joblib")
+            features = (
+                shared_features if getattr(model, "ecg_feature_names_", None) == names
+                else _classical_features_for_checkpoint(model, signals)
+            )
+            labels, _, _ = _predict_classical(model, features)
+
+        measured = metric_summary(targets, labels, row.model, "validation")
+        if not np.isclose(measured["macro_f1"], row.macro_f1):
+            raise ValueError(f"{row.model} checkpoint and recorded validation macro F1 disagree.")
+        predictions[row.model] = labels
+
+    reference = predictions.pop("random_forest")
+    rows = [
+        {
+            "reference": "random_forest",
+            "comparison": name,
+            "split": "validation",
+            **paired_macro_f1_interval(targets, reference, labels, random_seed=config.RANDOM_SEED),
+            "n_bootstrap": 1000,
+        }
+        for name, labels in predictions.items()
+    ]
+    config.TABLES_DIR.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows).to_csv(config.TABLES_DIR / "random_forest_paired_validation.csv", index=False)
+
+
 def evaluate_selected_model() -> tuple[dict[str, object], pd.DataFrame]:
     """Rank all candidates by validation macro F1, then test only the winner."""
     ranked = rank_validation_candidates()
+    _save_random_forest_validation_comparisons(ranked)
     selection = load_selection()
     model_name = str(selection["model"])
     family = str(selection["family"])
@@ -172,10 +226,7 @@ def evaluate_selected_model() -> tuple[dict[str, object], pd.DataFrame]:
     if family == "classical":
         model = joblib.load(checkpoint_path)
         test_waveforms = np.load(config.X_TEST_RAW_NPY)
-        feature_set = "advanced" if hasattr(model, "ecg_feature_names_") else "legacy"
-        test_features, feature_names = extract_features(test_waveforms, feature_set=feature_set)
-        if tuple(feature_names) != getattr(model, "ecg_feature_names_", tuple(feature_names)):
-            raise ValueError("The selected checkpoint and test feature schema differ.")
+        test_features = _classical_features_for_checkpoint(model, test_waveforms)
         predictions, score_matrix, score_kind = _predict_classical(model, test_features)
     elif family == "deep_learning":
         x_test = np.load(config.X_TEST_RAW_NPY)

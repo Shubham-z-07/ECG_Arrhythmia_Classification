@@ -144,3 +144,41 @@ def bootstrap_confusion_intervals(
             for metric, estimate in estimates.items()
         ]
     )
+
+
+def paired_macro_f1_interval(
+    y_true: np.ndarray,
+    reference: np.ndarray,
+    comparison: np.ndarray,
+    n_bootstrap: int = 1000,
+    random_seed: int = 42,
+) -> dict[str, float]:
+    """Bootstrap a macro-F1 difference using the same validation beats for both models."""
+    classes = config.EXPECTED_NUM_CLASSES
+    pairs = classes * reference + comparison
+    counts = np.bincount(classes**2 * y_true + pairs, minlength=classes**3).reshape(
+        classes, classes, classes
+    )
+    support = counts.sum(axis=(1, 2))
+    if n_bootstrap < 1 or (support == 0).any():
+        raise ValueError("Paired bootstrap requires positive draws and every configured class.")
+
+    rng = np.random.default_rng(random_seed)
+    # Sample joint prediction counts within each class to preserve paired errors.
+    joint = np.stack(
+        [
+            rng.multinomial(int(total), row.ravel() / total, size=n_bootstrap)
+            for total, row in zip(support, counts)
+        ],
+        axis=1,
+    ).reshape(n_bootstrap, classes, classes, classes)
+
+    reference_scores = _confusion_scores(joint.sum(axis=3))["macro_f1"]
+    comparison_scores = _confusion_scores(joint.sum(axis=2))["macro_f1"]
+    difference = reference_scores - comparison_scores
+    estimate = _confusion_scores(counts.sum(axis=2))["macro_f1"] - _confusion_scores(counts.sum(axis=1))["macro_f1"]
+    return {
+        "macro_f1_difference": float(estimate),
+        "ci_lower_95": float(np.quantile(difference, 0.025)),
+        "ci_upper_95": float(np.quantile(difference, 0.975)),
+    }

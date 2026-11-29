@@ -240,6 +240,7 @@ def train_candidates(
                 "num_classes": config.EXPECTED_NUM_CLASSES,
                 "input_length": config.ECG_BEAT_LENGTH,
                 "model_init": model_init,
+                "validation_batch_size": batch_size,
                 "best_tuning_macro_f1": best_macro_f1,
                 "best_epoch": best_epoch,
                 "random_seed": config.RANDOM_SEED,
