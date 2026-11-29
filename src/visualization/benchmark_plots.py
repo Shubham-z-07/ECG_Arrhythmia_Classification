@@ -104,6 +104,9 @@ def plot_ablation(results: pd.DataFrame) -> None:
         "all_engineered_features": "Full feature set",
         "without_fourier_bands": "Without Fourier bands",
         "without_spline_details": "Without spline details",
+        "waveform_only": "Waveform features only",
+        "without_rr_context": "Without RR features",
+        "without_qrs_context": "Without local QRS features",
     }
     figure, axis = plt.subplots(figsize=(9, 3.2), layout="constrained")
     position = np.arange(len(results))
@@ -136,10 +139,32 @@ def plot_paired_differences(results: pd.DataFrame, filename: str) -> None:
     axis.scatter(results["macro_f1_difference"], y, color="#226780", zorder=3)
     axis.set_yticks(y, [MODEL_LABELS.get(name, name) for name in results["comparison"]])
     axis.invert_yaxis()
-    axis.set(title=f"Paired {split} comparisons · 95% beat-level intervals",
+    units = "patient" if "method" in results else "beat-level"
+    axis.set(title=f"Paired {split} comparisons · 95% {units} intervals",
              xlabel=f"{reference_label} minus comparison model · macro F1")
     axis.tick_params(axis="y", length=0)
     axis.spines[["top", "right", "left"]].set_visible(False)
     axis.grid(axis="x", alpha=.18)
     figure.savefig(config.FIGURES_DIR / filename, dpi=150)
+    plt.close(figure)
+
+
+def plot_patient_minority(per_class: pd.DataFrame, order: list[str]) -> None:
+    import seaborn as sns
+
+    figure, axes = plt.subplots(1, 2, figsize=(11, 4.7), sharey=True, layout="constrained")
+    for axis, label, name in zip(axes, ("S", "F"), ("Supraventricular ectopic", "Fusion")):
+        selected = per_class.loc[per_class["class_label"] == label]
+        values = selected.pivot(index="model", columns="patient", values="f1").reindex(order)
+        values = values.rename(index=MODEL_LABELS)
+        support = selected.groupby("patient")["support"].first()
+        values.columns = [f"{patient}\n({support[patient]})" for patient in values.columns]
+        sns.heatmap(
+            values, ax=axis, annot=True, fmt=".2f", cmap="crest", vmin=0, vmax=1,
+            cbar=label == "F", cbar_kws={"label": "F1"},
+        )
+        axis.set(title=f"{label} · {name}", xlabel="Test patient (support)", ylabel="")
+    axes[0].tick_params(axis="y", rotation=0)
+    figure.suptitle("Rare-beat test F1 by patient")
+    figure.savefig(config.FIGURES_DIR / "candidate_test_patient_minority.png", dpi=150)
     plt.close(figure)

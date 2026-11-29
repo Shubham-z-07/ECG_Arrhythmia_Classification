@@ -4,8 +4,10 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
+from sklearn.metrics import f1_score
 
 from src import config
+from src.features.record_context import CONTEXT_NAMES
 from src.models.classical import load_features
 from src.models.evaluate import metric_summary
 
@@ -32,6 +34,16 @@ def run_feature_ablation() -> pd.DataFrame:
         "all_engineered_features": full,
     }
 
+    if config.RECORD_BENCHMARK:
+        is_context = np.isin(names, CONTEXT_NAMES)
+        is_rr = np.char.startswith(names, "rr_")
+        variants = {
+            "waveform_only": ~is_context,
+            "without_rr_context": ~is_rr,
+            "without_qrs_context": ~(is_context & ~is_rr),
+            "all_engineered_features": full,
+        }
+
     rows = []
     for variant, columns in variants.items():
         model = full_model
@@ -40,6 +52,9 @@ def run_feature_ablation() -> pd.DataFrame:
         predictions = model.predict(x_val[:, columns])
         row = metric_summary(y_val, predictions, variant, "validation")
         row["feature_count"] = int(columns.sum())
+        if config.RECORD_BENCHMARK:
+            for class_id, label in ((1, "S"), (3, "F")):
+                row[f"f1_{label}"] = f1_score(y_val == class_id, predictions == class_id, zero_division=0)
         rows.append(row)
         print(f"{variant}: validation macro F1={row['macro_f1']:.4f}", flush=True)
 

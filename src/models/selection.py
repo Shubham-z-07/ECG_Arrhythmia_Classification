@@ -70,6 +70,16 @@ def rank_validation_candidates() -> pd.DataFrame:
         "checkpoint_sha256": checkpoint_sha256,
         "random_seed": config.RANDOM_SEED,
     }
+    if config.RECORD_BENCHMARK:
+        frozen = {}
+        for candidate in ranked.itertuples(index=False):
+            extension = ".joblib" if candidate.family == "classical" else ".pt"
+            path = config.CHECKPOINTS_DIR / f"{candidate.model}{extension}"
+            with path.open("rb") as checkpoint:
+                frozen[candidate.model] = hashlib.file_digest(checkpoint, "sha256").hexdigest()
+        selection["candidate_checkpoint_sha256"] = frozen
+        with config.PATIENT_SPLIT_MANIFEST.open("rb") as manifest:
+            selection["patient_split_sha256"] = hashlib.file_digest(manifest, "sha256").hexdigest()
     config.SELECTED_MODEL_JSON.write_text(json.dumps(selection, indent=2), encoding="utf-8")
     return ranked
 

@@ -11,3 +11,5 @@ jupyterlab==4.6.4
 ipykernel==7.3.0
 python-pptx==1.0.2
 PyMuPDF==1.28.2
+
+wfdb==4.3.1
