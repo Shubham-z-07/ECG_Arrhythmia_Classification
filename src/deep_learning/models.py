@@ -49,11 +49,13 @@ class ResidualCNN1D(nn.Module):
 
 
 class ECGTransformer(nn.Module):
-    """Small encoder Transformer over downsampled beat samples."""
+    """Small encoder Transformer over overlapping learned waveform patches."""
 
-    def __init__(self, num_classes: int = 5, d_model: int = 64, max_tokens: int = 96) -> None:
+    def __init__(
+        self, num_classes: int = 5, d_model: int = 64, max_tokens: int = 96, patch_stride: int = 2
+    ) -> None:
         super().__init__()
-        self.stem = nn.Conv1d(1, d_model, kernel_size=7, stride=2, padding=3)
+        self.stem = nn.Conv1d(1, d_model, kernel_size=7, stride=patch_stride, padding=3)
         self.position = nn.Parameter(torch.zeros(1, max_tokens, d_model))
         nn.init.normal_(self.position, std=0.02)
         encoder_layer = nn.TransformerEncoderLayer(
@@ -65,6 +67,8 @@ class ECGTransformer(nn.Module):
             batch_first=True,
             norm_first=True,
         )
+        # Keep dropout in the residual and feed-forward paths and allow fused attention.
+        encoder_layer.self_attn.dropout = 0.0
         self.encoder = nn.TransformerEncoder(encoder_layer, num_layers=2, enable_nested_tensor=False)
         self.norm = nn.LayerNorm(d_model)
         self.classifier = nn.Sequential(nn.Dropout(0.2), nn.Linear(d_model, num_classes))

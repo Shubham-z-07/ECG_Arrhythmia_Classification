@@ -13,8 +13,12 @@ from src import config
 def plot_training_history(history: pd.DataFrame, output_path: Path | None = None) -> Figure:
     fig, axes = plt.subplots(1, 2, figsize=(12, 4))
     for model_name, model_history in history.groupby("model"):
-        axes[0].plot(model_history["epoch"], model_history["train_loss"], label=f"{model_name} train")
-        axes[0].plot(model_history["epoch"], model_history["tuning_loss"], linestyle="--", label=f"{model_name} tuning")
+        if "train_loss" in model_history and model_history["train_loss"].notna().any():
+            axes[0].plot(model_history["epoch"], model_history["train_loss"], label=f"{model_name} train")
+        axes[0].plot(
+            model_history["epoch"], model_history["tuning_loss"],
+            linestyle="--", label=f"{model_name} tuning",
+        )
         axes[1].plot(model_history["epoch"], model_history["tuning_macro_f1"], marker="o", label=model_name)
     axes[0].set(title="Training and internal tuning loss", xlabel="Epoch", ylabel="Weighted cross-entropy")
     axes[0].legend(fontsize=8)

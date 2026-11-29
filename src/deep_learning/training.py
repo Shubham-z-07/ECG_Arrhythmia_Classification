@@ -102,11 +102,15 @@ def train_candidates(
     batch_size: int = 256,
     patience: int = 5,
     learning_rate: float = 1e-3,
+    candidate_names: tuple[str, ...] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Train deep-learning candidates and score them on validation data only."""
     if max_epochs < 1 or batch_size < 1 or patience < 1 or learning_rate <= 0:
         raise ValueError("Epochs, batch size, and patience must be positive; learning rate must be greater than zero.")
 
+    names = tuple(MODEL_FACTORIES) if candidate_names is None else candidate_names
+    if not names or len(names) != len(set(names)) or set(names).difference(MODEL_FACTORIES):
+        raise ValueError("Choose one or more distinct registered deep-learning candidates.")
     _set_seed(config.RANDOM_SEED)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     x_train, y_train, x_val, y_val = _load_splits()
@@ -114,8 +118,11 @@ def train_candidates(
         ("train", x_train, y_train),
         ("validation", x_val, y_val),
     ):
-        if signals.ndim != 2 or signals.shape[1] != 187:
-            raise ValueError(f"{split_name} signals must have shape (samples, 187); got {signals.shape}.")
+        if signals.ndim != 2 or signals.shape[1] != config.ECG_BEAT_LENGTH:
+            raise ValueError(
+                f"{split_name} signals must have shape (samples, {config.ECG_BEAT_LENGTH}); "
+                f"got {signals.shape}."
+            )
         if len(signals) != len(labels):
             raise ValueError(f"{split_name} signals and labels have different lengths.")
         if not np.isin(labels, np.arange(config.EXPECTED_NUM_CLASSES)).all():
@@ -160,8 +167,13 @@ def train_candidates(
     history_rows = []
     validation_rows = []
     validation_per_class_rows = []
-    for model_name, model_factory in MODEL_FACTORIES.items():
-        model = model_factory(num_classes=config.EXPECTED_NUM_CLASSES).to(device)
+    for model_name in names:
+        _set_seed(config.RANDOM_SEED)
+        train_loader.generator.manual_seed(config.RANDOM_SEED)
+        model_init = {"num_classes": config.EXPECTED_NUM_CLASSES}
+        if model_name == "ecg_transformer":
+            model_init["patch_stride"] = 4
+        model = MODEL_FACTORIES[model_name](**model_init).to(device)
         optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=1e-4)
         scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
             optimizer, mode="max", factor=0.5, patience=2
@@ -226,7 +238,8 @@ def train_candidates(
                 "family": "deep_learning",
                 "model_state_dict": best_state,
                 "num_classes": config.EXPECTED_NUM_CLASSES,
-                "input_length": 187,
+                "input_length": config.ECG_BEAT_LENGTH,
+                "model_init": model_init,
                 "best_tuning_macro_f1": best_macro_f1,
                 "best_epoch": best_epoch,
                 "random_seed": config.RANDOM_SEED,
@@ -270,7 +283,7 @@ def train_candidates(
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "random_seed": config.RANDOM_SEED,
         "device": str(device),
-        "input_length": 187,
+        "input_length": config.ECG_BEAT_LENGTH,
         "num_classes": config.EXPECTED_NUM_CLASSES,
         "class_labels": config.MITBIH_CLASS_LABELS,
         "dataset_sizes": {"train": len(y_train), "validation": len(y_val)},
@@ -291,7 +304,8 @@ def train_candidates(
             "early_stopping_metric": "internal training-partition tuning macro F1",
             "candidate_comparison_split": "held-out validation",
         },
-        "candidate_models": list(MODEL_FACTORIES),
+        "candidate_models": list(names),
+        "transformer_patch_stride": 4 if "ecg_transformer" in names else None,
     }
     config.DEEP_LEARNING_EXPERIMENT_JSON.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
 

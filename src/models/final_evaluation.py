@@ -67,7 +67,8 @@ def _predict_deep_learning(
 ) -> tuple[np.ndarray, np.ndarray, str]:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
-    model = MODEL_FACTORIES[model_name](num_classes=config.EXPECTED_NUM_CLASSES).to(device)
+    model_init = checkpoint.get("model_init", {"num_classes": config.EXPECTED_NUM_CLASSES})
+    model = MODEL_FACTORIES[model_name](**model_init).to(device)
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
 

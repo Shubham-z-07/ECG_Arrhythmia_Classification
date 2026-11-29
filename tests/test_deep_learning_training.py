@@ -9,6 +9,8 @@ from torch import nn
 
 from src import config
 from src.deep_learning import training
+from src.deep_learning.models import ECGTransformer
+from src.models.final_evaluation import _predict_deep_learning
 
 
 class TinyECGModel(nn.Module):
@@ -88,6 +90,24 @@ class DeepLearningTrainingTests(unittest.TestCase):
                     self.assertTrue(
                         torch.equal(tensor, second_checkpoint["model_state_dict"][name])
                     )
+
+    def test_transformer_inference_uses_the_checkpoint_patch_stride(self) -> None:
+        seed = 42
+        torch.manual_seed(seed)
+        signals = np.random.default_rng(seed).normal(size=(5, 187)).astype(np.float32)
+        model_init = {"num_classes": config.EXPECTED_NUM_CLASSES, "patch_stride": 4}
+        model = ECGTransformer(**model_init).eval()
+        with torch.inference_mode():
+            expected = torch.softmax(model(torch.from_numpy(signals[:, None, :])), dim=1).numpy()
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "transformer.pt"
+            torch.save({"model_state_dict": model.state_dict(), "model_init": model_init}, checkpoint)
+            predictions, scores, kind = _predict_deep_learning("ecg_transformer", str(checkpoint), signals)
+
+        self.assertEqual(kind, "probability")
+        np.testing.assert_array_equal(predictions, expected.argmax(axis=1))
+        np.testing.assert_allclose(scores, expected, atol=2e-6)
 
 
 if __name__ == "__main__":
