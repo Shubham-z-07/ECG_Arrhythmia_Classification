@@ -20,6 +20,7 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
         search_columns: tuple[int, ...] = (),
         n_estimators: int = 150,
         n_neighbors: int = 5,
+        criterion: str = "gini",
         max_features: str | float = "sqrt",
         min_samples_leaf: int = 1,
         class_weight: str | None = None,
@@ -31,6 +32,7 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
         self.search_columns = search_columns
         self.n_estimators = n_estimators
         self.n_neighbors = n_neighbors
+        self.criterion = criterion
         self.max_features = max_features
         self.min_samples_leaf = min_samples_leaf
         self.class_weight = class_weight
@@ -124,6 +126,7 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
         template_features = self._template_features(coordinates, waveforms, fit_labels=y)
         self.forest_ = RandomForestClassifier(
             n_estimators=self.n_estimators,
+            criterion=self.criterion,
             max_features=self.max_features,
             min_samples_leaf=self.min_samples_leaf,
             class_weight=self.class_weight,

@@ -60,10 +60,6 @@ def model_specs(feature_names: list[str] | None = None) -> list[ModelSpec]:
     )
     duration_column = feature_names.index("observed_duration_s")
     search_columns = (*early_shape_columns, *window_mean_columns, duration_column)
-    forest_grid = [
-        {"max_features": ["sqrt"], "min_samples_leaf": [1], "class_weight": [None, "balanced_subsample"]},
-        {"max_features": [0.05], "min_samples_leaf": [2], "class_weight": [None]},
-    ]
     specs = [
         ModelSpec(
             name="logistic_regression",
@@ -104,7 +100,9 @@ def model_specs(feature_names: list[str] | None = None) -> list[ModelSpec]:
             estimator=RandomForestClassifier(
                 n_estimators=96, max_samples=0.70, n_jobs=jobs, random_state=config.RANDOM_SEED
             ),
-            param_grid=forest_grid[:1],
+            param_grid=[
+                {"class_weight": [None, "balanced_subsample"], "max_features": ["sqrt"], "min_samples_leaf": [1]},
+            ],
             cv_n_estimators=32,
         ),
         ModelSpec(
@@ -112,13 +110,17 @@ def model_specs(feature_names: list[str] | None = None) -> list[ModelSpec]:
             estimator=MorphologyRandomForestClassifier(
                 template_columns,
                 search_columns=search_columns,
-                n_estimators=128,
+                n_estimators=256,
+                class_weight="balanced_subsample",
                 max_samples=0.70,
                 n_jobs=jobs,
                 random_state=config.RANDOM_SEED,
             ),
-            param_grid=forest_grid,
-            cv_n_estimators=32,
+            param_grid=[
+                {"criterion": ["gini"], "max_samples": [0.70]},
+                {"criterion": ["entropy"], "max_samples": [0.85]},
+            ],
+            cv_n_estimators=64,
             tune_class_scores=True,
         ),
     ]
