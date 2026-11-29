@@ -1,0 +1,28 @@
+{
+  "model": "linear_svm",
+  "family": "classical",
+  "selected_at_utc": "2026-11-29T18:09:46.193035+00:00",
+  "validation_rank": 1,
+  "candidate_count": 7,
+  "selection_metric": "validation_macro_f1",
+  "validation_macro_f1": 0.5675768374781052,
+  "validation_accuracy": 0.8813590964249043,
+  "validation_balanced_accuracy": 0.6215270961748118,
+  "model_parameters": {
+    "model__C": 0.1,
+    "model__class_weight": "balanced"
+  },
+  "checkpoint": "models/checkpoints/records/linear_svm.joblib",
+  "checkpoint_sha256": "a55ebfdd6327a54863ae5f02572d402040cac082b2006661dfb27111306a9af8",
+  "random_seed": 42,
+  "candidate_checkpoint_sha256": {
+    "linear_svm": "a55ebfdd6327a54863ae5f02572d402040cac082b2006661dfb27111306a9af8",
+    "random_forest_features": "6f78c6e53739aa52995e1dd3d44108ad5ce122e899e53eeecc2c50d88520c00b",
+    "xgboost": "5868d2c1e0d6fa1c80f3b223b9ea702cfbedf406d8352dc01d73bb2615792e4a",
+    "logistic_regression": "73e6eee6c30d4ce5960f3176c29537e159cb6a00cc9166cd1fd18978fa739457",
+    "residual_cnn_1d": "69d16173f9ac3163c3d0241b9c61edd54693b730da5e46bbf9744973d209f4f5",
+    "random_forest": "f30af8039d0d2bafaff7b0185627de167278e3209ff6d2a19fe5e8588062a72e",
+    "ecg_transformer": "336380ae4fd82296917c9197ec30dfcc809c478e1c7635f7a2703bb48d0b7579"
+  },
+  "patient_split_sha256": "cf9e31e0c9c73b76659ac8ac1c5880338bdf6b0ca64e48306ff42cdde7c12b09"
+}

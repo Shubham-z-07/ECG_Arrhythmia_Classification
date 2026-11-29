@@ -1,0 +1,2 @@
+model,split,accuracy,balanced_accuracy,macro_f1,weighted_f1,matthews_corrcoef,cohen_kappa,family,selection_metric,validation_macro_f1,score_kind,macro_roc_auc_ovr,macro_average_precision_ovr
+linear_svm,test,0.7294213528932355,0.5349307233433725,0.4271871876847224,0.7501224310633184,0.28694201321848306,0.274186827848361,classical,validation_macro_f1,0.5675768374781052,decision_score,0.8532655862373,0.5767121010546431

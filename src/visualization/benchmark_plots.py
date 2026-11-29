@@ -124,7 +124,11 @@ def plot_ablation(results: pd.DataFrame) -> None:
         axis.scatter(scores, position, s=38, color="#226780", zorder=3)
         for x, y in zip(scores, position):
             axis.annotate(f"{x:.4f}", (x, y), xytext=(6, 0), textcoords="offset points", va="center", fontsize=9)
-        axis.set(xlabel=f"Validation {label}", xlim=(scores.min() - span * .12, scores.max() + span * .34))
+        left = max(0, scores.min() - span * .12)
+        right = min(1, scores.max() + span * .34)
+        if scores.nunique() == 1:
+            left, right = 0, 1
+        axis.set(xlabel=f"Validation {label}", xlim=(left, right))
         axis.spines[["top", "right", "left"]].set_visible(False)
         axis.tick_params(axis="y", length=0)
         axis.grid(axis="x", alpha=.18)

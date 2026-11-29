@@ -1,0 +1,7 @@
+reference,comparison,split,n_bootstrap,macro_f1_difference,ci_lower_95,ci_upper_95,method,n_valid_bootstrap
+linear_svm,random_forest_features,test,1000,0.0800211280805479,-0.08552219035377782,0.15517212847325715,patient bootstrap (all classes present),872
+linear_svm,xgboost,test,1000,0.008351847334087281,-0.11858040902053649,0.07556369949407597,patient bootstrap (all classes present),872
+linear_svm,logistic_regression,test,1000,0.03558008310989924,-0.05335687013676809,0.09236096090322429,patient bootstrap (all classes present),872
+linear_svm,residual_cnn_1d,test,1000,0.023022486892866123,-0.10123927027300098,0.16713253373562806,patient bootstrap (all classes present),872
+linear_svm,random_forest,test,1000,0.05080674105217087,-0.07021071046562122,0.11392887137818487,patient bootstrap (all classes present),872
+linear_svm,ecg_transformer,test,1000,0.05406850487196385,-0.07383265690119722,0.17640646568584045,patient bootstrap (all classes present),872
