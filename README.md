@@ -1,101 +1,192 @@
-# MIT-BIH ECG Arrhythmia Classification
+# ECG Arrhythmia Classification Using Signal Processing
 
-Benchmark five-class ECG beat classification using two input representations. The classical models receive 166 engineered ECG features. A residual 1D CNN and a compact Transformer learn directly from the same 187 waveform samples. Random Forest has two entries, one based on engineered features and one that also learns from matches to training-beat templates.
+I wanted to see how far engineered signal features could go against neural networks on the same ECG beats. This project follows that comparison from the beat CSVs through filtering, feature extraction, model training, and error analysis.
+
+Every beat is classified as **N** (normal group), **S** (supraventricular ectopic), **V** (ventricular ectopic), **F** (fusion), or **Q** (paced, mixed paced, or unclassifiable group). The classical models share 166 features. A second Random Forest adds training-template distances, while a residual CNN and a Transformer learn from the 187 waveform samples.
+
+[Results](#results) · [Dataset](#dataset) · [Signal processing](#signal-processing) · [Random Forest](#morphology-random-forest) · [Evaluation](#evaluation) · [Run locally](#run-locally)
+
+## Results
+
+The residual 1D CNN led validation with **0.9321 macro F1**. On 21,892 test beats, it achieved **0.9266 macro F1**, **91.74% balanced accuracy**, and **98.67% accuracy**. The 95% test interval for macro F1 is **0.9153–0.9369**.
+
+| Validation rank | Model | Validation macro F1 | Test macro F1 | Test balanced accuracy | Test macro AP |
+|---:|---|---:|---:|---:|---:|
+| 1 | **Residual 1D CNN** | **0.9321** | **0.9266** | **0.9174** | 0.9510 |
+| 2 | XGBoost | 0.9284 | 0.9242 | 0.9024 | **0.9515** |
+| 3 | Morphology Random Forest | 0.9237 | 0.9123 | 0.8906 | 0.9409 |
+| 4 | Feature-only Random Forest | 0.8954 | 0.8922 | 0.8419 | 0.9358 |
+| 5 | ECG Transformer | 0.8703 | 0.8603 | 0.8807 | 0.9091 |
+| 6 | Logistic Regression | 0.8694 | 0.8555 | 0.8106 | 0.8767 |
+| 7 | Linear SVM | 0.8548 | 0.8459 | 0.7986 | 0.8781 |
+
+The order comes from shared validation. The test columns compare the seven frozen checkpoints after selection. In the paired test comparison, CNN minus XGBoost was **+0.0023 macro F1** with a 95% interval of **−0.0059 to +0.0108**. [Validation leaderboard](reports/tables/final_model_comparison.csv) · [Test metrics](reports/tables/candidate_test_metrics.csv) · [Paired test differences](reports/tables/candidate_test_paired_differences.csv)
+
+![Test macro F1 and balanced accuracy for seven models, with confidence intervals](reports/figures/candidate_test_comparison.png)
 
 ## Dataset
 
-Place `mitbih_train.csv` and `mitbih_test.csv` in `data/raw/`. The files contain 187 scaled ECG samples at 125 Hz and a label in the last column. The source training file has 87,554 beats. The pipeline assigns 70,043 to training and 17,511 to stratified validation using seed 42. The supplied test file has 21,892 beats. [ECG Heartbeat Categorization Dataset](https://www.kaggle.com/datasets/shayanfazeli/heartbeat), [Kachuee et al., ECG Heartbeat Classification](https://arxiv.org/abs/1805.00794).
+The beat CSVs come from Shayan Fazeli’s ECG Heartbeat Categorization dataset, derived from the MIT-BIH Arrhythmia Database. Its preprocessing extracts beat segments from recordings resampled to **125 Hz**, scales amplitudes, and pads each row to **187 samples**. The repository implements the split, signal features, model training, and evaluation from those CSVs. Evaluation uses beat-level partitions because the CSV export contains beat labels without patient identifiers. [Dataset download](https://www.kaggle.com/datasets/shayanfazeli/heartbeat) · [Dataset methodology](https://arxiv.org/abs/1805.00794) · [MIT-BIH Arrhythmia Database](https://physionet.org/content/mitdb/1.0.0/)
 
-| ID | Label | Category | Source training beats |
-|---:|---|---|---:|
-| 0 | N | Normal | 72,471 |
-| 1 | S | Supraventricular ectopic | 2,223 |
-| 2 | V | Ventricular ectopic | 5,788 |
-| 3 | F | Fusion | 641 |
-| 4 | Q | Unknown | 6,431 |
+The supplied training CSV has 87,554 beats. An 80/20 stratified split with seed `42` creates the training and validation partitions. The supplied test CSV serves as the test set.
 
-![Example training beats and class imbalance](reports/figures/training_data_eda.png)
+| Beat class | Training | Validation | Test |
+|---|---:|---:|---:|
+| N · Normal group | 57,977 | 14,494 | 18,118 |
+| S · Supraventricular ectopic | 1,778 | 445 | 556 |
+| V · Ventricular ectopic | 4,630 | 1,158 | 1,448 |
+| F · Fusion | 513 | 128 | 162 |
+| Q · Unknown group | 5,145 | 1,286 | 1,608 |
+| **Total** | **70,043** | **17,511** | **21,892** |
+
+Normal-group beats account for roughly **82.8%** of each split. Fusion beats account for roughly **0.7%**. That difference makes macro F1 and class-level recall central to the analysis. [Class counts and proportions](reports/tables/ecg_split_class_summary.csv)
+
+![Class counts by split and training segment length by beat class](reports/figures/ecg_data_profile.png)
+
+![Representative waveform for each MIT-BIH class](reports/figures/mitbih_examples_per_class.png)
 
 ## Signal processing
 
-Each feature operation is deterministic and works on one beat at a time. Signal extraction fits no statistics across beats. The signal windows are measured from the dataset's beat start, so the window features describe morphology proxies. The dataset labels complete beats. Measuring R–R intervals would require the adjacent beats.
+At 125 Hz, adjacent samples are 8 ms apart and the Nyquist frequency is 62.5 Hz. Each feature is computed within a beat. The baseline branch uses a filtered copy of the full CSV row. The other branches infer the observed segment from its last nonzero sample, extend it by reflection, and measure descriptors over the observed positions. Reflection gives the transforms a continuation at the segment edge and reduces the abrupt step into the CSV padding.
 
-| Feature block | Method | Information captured |
-|---|---|---|
-| Baseline (29) | Order-3 forward–backward Butterworth band-pass at 0.5–45 Hz, followed by waveform moments, FFT summaries, and peak descriptors | Overall beat shape, dominant frequencies, peak width and prominence |
-| Morphology (82) | Infer observed length from the last nonzero sample, mirror the observed segment, and smooth it with a Gaussian of 0.8 samples. Measure amplitudes and slopes in nine overlapping windows and retain 32 sampled shape coordinates | Early depolarization morphology and slower changes later in the beat |
-| Fourier decomposition (39) | Split the reflected waveform into six zero-phase Fourier bands and summarize energy, envelope, and frequency over observed samples | Timing of frequency-localized energy and differences in the early and mid-beat waveform |
-| Undecimated spline detail (16) | Apply a four-scale à trous B-spline smoothing cascade with dilation 1, 2, 4, and 8 | Local detail at progressively coarser scales without downsampling |
+| Feature block | Columns | What it captures |
+|---|---:|---|
+| Butterworth baseline | 29 | Distribution and derivative statistics, spectral power, peaks, and short-lag autocorrelation |
+| Waveform morphology | 82 | Duration, local extrema, slope, variation, and sampled shape |
+| Fourier bands and Hilbert descriptors | 39 | Where energy sits in frequency and when it occurs within the beat |
+| Undecimated spline details | 16 | Sharp and broad structure at four smoothing scales |
+| **Total** | **166** | One feature row per beat |
 
-### Fourier decomposition
+### 1. Zero-phase Butterworth filtering
 
-The implementation uses a **fixed-band, zero-phase variant** of the Fourier filter-bank approach described by Singh et al. Let $X[k]$ be the DFT of the reflected ECG segment. For each band $b$, keep only its frequency bins and invert the transform.
+The baseline uses a third-order Butterworth design with a **0.5–45 Hz** passband, implemented as second-order sections. The low cutoff attenuates baseline drift and the high cutoff attenuates high-frequency content. Applying the sections forward and backward cancels the phase shift and squares the magnitude response, $|H_{\mathrm{fb}}(f)|=|H(f)|^2$. This avoids a filter-induced time delay in offline beat analysis. [SciPy Butterworth design](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.butter.html) · [Forward–backward filtering](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.sosfiltfilt.html)
+
+The filtered signal supplies moments, quantiles, difference magnitudes, and a prominent-peak measurement. A one-sided FFT tracks power in four broad bands along with spectral centroid, dominant frequency, 85% rolloff, and entropy. The centroid describes where power is concentrated on average. Rolloff describes how far up the spectrum the cumulative power reaches.
+
+![An ECG beat before and after filtering and the corresponding Butterworth response](reports/figures/ecg_filter_design.png)
+
+### 2. Fixed-band Fourier decomposition
+
+The Fourier branch implements the zero-phase filter-bank idea from Fourier decomposition with fixed band edges so every beat produces the same columns. Let $X[k]$ be the DFT of the mirrored waveform $x_{\mathrm{ext}}$. For band $B_b$, a frequency mask keeps the corresponding bins and an inverse transform reconstructs the band in the time domain. [Singh et al., The Fourier Decomposition Method](https://pmc.ncbi.nlm.nih.gov/articles/PMC5378250/)
 
 $$
-c_b[n] = \operatorname{IDFT}\!\left(X[k] \, \mathbf{1}_{\{k\in B_b\}}\right)[n],
-\qquad x[n] = \sum_b c_b[n].
+c_b[n] = \operatorname{IDFT}\!\left(X[k]\,\mathbf{1}_{\{k\in B_b\}}\right)[n],
+\qquad
+x_{\mathrm{ext}}[n] = \sum_b c_b[n].
 $$
 
-The cutoffs are 0.5, 5, 12, 22, and 40 Hz, with DC and Nyquist (62.5 Hz) assigned to the first and last bands. The masks partition the DFT bins, which gives reconstruction to numerical precision and orthogonal components on the full extension. Reflection reduces the step at the beat's padding boundary. Descriptors use the original observed interval, where the cropped components need not be orthogonal. The method uses fixed edges for consistent feature columns across beats. [Singh et al., The Fourier Decomposition Method](https://pmc.ncbi.nlm.nih.gov/articles/PMC5378250/).
+The six bands are **0–0.5**, **0.5–5**, **5–12**, **12–22**, **22–40**, and **40–62.5 Hz**. Their masks partition the DFT bins, so the components sum back to the extended signal up to numerical precision. The components are orthogonal on the full extension. Energy descriptors use the observed crop and normalize each component against the sum of the cropped component energies.
 
-Each band supplies an energy share, energy in the first 144 ms and the following interval through 480 ms, and an energy centroid. Bands above 0.5 Hz also supply the Hilbert envelope's peak magnitude and timing and an amplitude-weighted mean instantaneous frequency from adjacent analytic phase differences. The spline cascade uses $[1,4,6,4,1]/16$ as its low-pass kernel. Differences between adjacent smooths produce the details, and their sum plus the final residual reconstructs the input.
+For each band, the features measure the energy share, the fraction of energy in the first **144 ms**, the fraction from **144 to 480 ms**, and the energy centroid. Two beats can have similar global spectra with energy concentrated at different times. The band waveforms make that distinction measurable.
 
-![Fourier and undecimated spline decomposition of a training beat](reports/figures/ecg_signal_decomposition.png)
+### 3. Hilbert envelope and local frequency
 
-### Morphology-augmented Random Forest
+For each band above 0.5 Hz, the analytic signal pairs the band waveform with its Hilbert transform. Its magnitude supplies the envelope, including its peak and the time of that peak. Its adjacent phase change gives a local frequency estimate. Weighting these estimates by the product of adjacent envelope amplitudes reduces the influence of nearly silent samples. [SciPy analytic signal](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.hilbert.html)
 
-The feature-only Random Forest takes the same 166 columns as the other classical models. The morphology-augmented forest adds 25 template descriptors. It indexes early samples, window means, and observed duration, with duration multiplied by 2.5 to preserve its contribution to Euclidean distance. Approximate search retrieves nearby beats separately for each class. The forest sees each class’s nearest distance, mean distance to five nearby templates, and relative distance to the best match. It also sees the nearest and mean-of-three distances after comparing the retrieved templates over all 32 waveform coordinates. The extra comparison restores later-beat morphology at low search cost.
+$$
+z_b[n] = c_b[n] + i\,\mathcal{H}\{c_b\}[n],
+\qquad
+f_b[n] = \frac{f_s}{2\pi}\arg\!\left(z_b[n+1]\overline{z_b[n]}\right).
+$$
 
-Each training row is excluded from its own results in both comparisons. Cross-validation builds indices within each fold. The validation and test classifiers query indices built from the training partition. For the augmented forest, a coordinate search tunes one score multiplier per minority class on out-of-fold training probabilities to improve macro F1. The largest class anchors the scale at 1. The selected model multiplies and renormalizes its tree probabilities before choosing a label. The adjusted scores and the original fold-mean scores are recorded in the training audit.
+### 4. Undecimated spline detail
 
-The [feature ablation](reports/tables/random_forest_feature_ablation.csv) holds the feature-only forest settings fixed and measures the legacy baseline, the full representation, and the effect of removing Fourier bands or spline details. It keeps the template-augmented learner out of the ablation so the signal blocks can be evaluated under one estimator.
+The spline branch smooths with the B-spline kernel $[1,4,6,4,1]/16$. Inserting gaps between the taps gives dilations of **1, 2, 4, and 8**. Each scale stores the difference between successive smooths, $d_j=s_{j-1}-s_j$. The four details plus the last smooth reconstruct the extended beat. Each scale keeps the original time grid, so its early energy and energy centroid share the Fourier branch’s time coordinates. The other two descriptors are RMS and maximum absolute detail.
 
-## Benchmark protocol
+![Fourier-band and spline reconstruction for a ventricular ectopic beat](reports/figures/ecg_signal_decomposition.png)
 
-1. Validate the input schema and label range. Create one stratified training/validation split. Keep the supplied test file separate.
-2. Tune Logistic Regression, Linear SVM, XGBoost, and both Random Forest variants with three stratified cross-validation folds inside training. Scaling, class weights, and template indices are fitted within each fold. Refit each candidate's best configuration on the full training partition. The feature-only forest searches with 32 trees per fold and refits with 96. The morphology-augmented forest compares Gini splits with a 70% bootstrap sample against entropy splits with an 85% sample using 64 trees per fold, then refits the selected configuration with 256 trees.
-3. Train the residual CNN and Transformer using AdamW, class-weighted loss, and waveform augmentation. The Transformer embeds overlapping seven-sample waveform patches at stride four, retaining 47 tokens per beat. It uses dropout in the residual and feed-forward paths and can use fused attention. Train on 90% of the training partition and use the remaining 10% for early stopping and learning-rate scheduling. Score the checkpoint from each architecture on the common validation split.
-4. Rank all seven candidates by validation macro F1, with accuracy and then model name as tie-breakers. Evaluate the selected checkpoint on the supplied held-out test split.
-5. Publish the leaderboard with per-class F1 and stratified beat-level bootstrap intervals. For each Random Forest comparison, resample both candidates' predictions on the same validation beats to estimate a paired macro-F1 difference. Publish held-out accuracy, macro F1, balanced accuracy, per-class sensitivity and specificity, ROC-AUC, average precision, and probability loss metrics for a probabilistic winner.
+### 5. Local waveform morphology
 
-Macro F1 gives each of the five labels equal weight. Classwise scores help expose models that classify the majority label well while missing supraventricular or fusion beats. The shuffled-label check and exact waveform overlap audit run after evaluation. This is a beat-level benchmark because the supplied data lacks patient identifiers. The same person may contribute beats to multiple splits, a limitation particularly relevant to template matching. The reported intervals quantify performance variation across beats in these splits.
+A Gaussian smoother with $\sigma=0.8$ samples gives a stable waveform for local slopes and extrema. Nine overlapping windows capture the early steep deflections and progressively broader changes later in the beat. Each window contributes a mean, minimum, maximum, RMS slope, and total absolute slope. The remaining features are observed duration, four early-shape measurements, and 32 smoothed waveform coordinates sampled densely near the start.
 
-## Results and artifacts
+The curves below show the median of selected descriptors across **training beats**, grouped by class. The energy-share and spline-RMS panels use logarithmic scales to show smaller bands and scales alongside larger ones.
 
-The benchmark uses the shared validation set of 17,511 beats. Macro F1 determines the rank.
+![Training class signatures for Fourier energy, early energy, and spline detail](reports/figures/ecg_feature_signatures.png)
 
-| Rank | Candidate | Validation macro F1 | Balanced accuracy | Accuracy |
-|---:|---|---:|---:|---:|
-| 1 | Residual 1D CNN | 0.9321 | 0.9263 | 0.9881 |
-| 2 | XGBoost | 0.9284 | 0.9078 | 0.9866 |
-| 3 | Morphology-augmented Random Forest | 0.9237 | 0.9002 | 0.9848 |
-| 4 | Feature-only Random Forest | 0.8954 | 0.8425 | 0.9805 |
-| 5 | ECG Transformer | 0.8703 | 0.8957 | 0.9707 |
-| 6 | Logistic Regression | 0.8694 | 0.8299 | 0.9714 |
-| 7 | Linear SVM | 0.8548 | 0.8106 | 0.9717 |
+## Morphology Random Forest
 
-**Held-out test.** Residual 1D CNN reached macro F1 **0.9266** (95% interval 0.9153–0.9369), balanced accuracy **0.9174**, and accuracy **0.9867** on 21,892 beats.
+The feature-only forest uses the same 166 columns as Logistic Regression, Linear SVM, and XGBoost. The morphology forest adds **25 features** from a class-specific search of training beats. Each class index uses early waveform coordinates, window means, and duration scaled by 2.5. The retrieved templates are also compared over all 32 waveform coordinates so later morphology can influence the distances.
 
-**Random Forest.** The paired validation difference versus the residual CNN was **−0.0084** macro F1 (95% interval −0.0194 to +0.0016). The feature-only forest scored 0.8693 with the legacy features and 0.8954 with all engineered features. Removing the Fourier block raised the score to 0.8972. Removing the spline block lowered it to 0.8940.
+Each of the five classes contributes the following measurements.
 
-The CNN validation metrics were reproduced from its saved checkpoint. The published CNN epoch history contains tuning macro F1 and tuning loss from the retained console log, rounded to four decimals. The Transformer has a structured epoch history.
+1. Nearest distance in the search coordinates
+2. Mean distance to five nearby templates
+3. Distance relative to the closest class match
+4. Nearest distance after comparing full waveform coordinates
+5. Mean of the three closest full-waveform distances
 
-![Validation scores and confidence intervals](reports/figures/model_candidate_validation_comparison.png)
+Each training beat is excluded from its own template search. Each cross-validation fold builds its indices from its fit rows. Out-of-fold training predictions tune the minority-class score multipliers for macro F1, with the normal group fixed at 1. The final **256-tree** forest uses entropy splits and bootstrap draws of 85% of the training-set size, selected through training-fold comparisons with a Gini configuration. [Cross-validation tuning](models/metrics/classical_cross_validation_tuning.csv)
 
-| Artifact | Contents |
-|---|---|
-| [Candidate leaderboard](reports/tables/final_model_comparison.csv) | Shared-validation ranking across model families |
-| [Paired Random Forest comparisons](reports/tables/random_forest_paired_validation.csv) | Macro-F1 differences on the same validation beats |
-| [Validation per-class metrics](reports/tables/candidate_validation_per_class_metrics.csv) | Per-class results for all seven candidates |
-| [Feature ablation](reports/tables/random_forest_feature_ablation.csv) | Changes in feature-only forest macro F1 when feature blocks are removed |
-| [Selected checkpoint](reports/tables/final_model_selection.json) | Selection rule, checkpoint location, and SHA-256 checksum |
-| [Held-out metrics](reports/tables/final_selected_model_test_metrics.csv) | Test metrics for the checkpoint chosen on validation |
-| [Held-out per-class metrics](reports/tables/final_selected_model_per_class_metrics.csv) | Test precision, sensitivity, specificity, F1, and support |
-| [Held-out confidence intervals](reports/tables/final_selected_model_confidence_intervals.csv) | Stratified beat-level bootstrap intervals |
+### Feature ablation
 
-## Run the project
+The experiments below hold the feature-only Random Forest settings fixed and change the input columns. The full feature set adds **0.0261** validation macro F1 over the legacy input. Removing spline details costs **0.0014**. Removing Fourier bands raises the measured score by **0.0019** in this control. The Fourier block also provides time-local band measurements that can be inspected on the beat waveform. [Ablation results](reports/tables/random_forest_feature_ablation.csv)
 
-Use Python 3.12 or newer. Create the virtual environment from the repository root, install dependencies, and place the MIT-BIH CSVs in `data/raw/`.
+![Validation macro F1 for the four feature ablations](reports/figures/random_forest_ablation.png)
+
+Template matching and score adjustment together lift validation macro F1 from **0.8954 to 0.9237** over the feature-only forest. The paired 95% interval for that gain is **+0.0178 to +0.0390**. Against the CNN, the forest’s paired validation difference is **−0.0084** with an interval of **−0.0194 to +0.0016**. [Paired validation comparisons](reports/tables/random_forest_paired_validation.csv)
+
+![Paired validation macro-F1 differences for Morphology Random Forest](reports/figures/random_forest_validation_differences.png)
+
+## Evaluation
+
+Classical hyperparameters are tuned with three stratified folds inside the training partition. The residual CNN and Transformer use weighted cross-entropy, AdamW, and waveform augmentation. Their checkpoint epoch is selected on an internal training split. The CNN uses convolution, residual blocks, and global average pooling. The Transformer embeds overlapping seven-sample patches at stride four, producing 47 learned tokens with position information. Both models take the CSV waveform as input. [Model training and architectures](src/deep_learning)
+
+All seven candidates are evaluated on the same validation beats. The highest validation macro F1 selects the checkpoint, with accuracy as the first tie-breaker. The selected checkpoint is recorded with its SHA-256 hash. The frozen test comparison preserves that validation order and measures the resulting predictions on the supplied test beats. The 95% intervals use 1,000 bootstrap draws within true classes. Paired comparisons resample the same beats for both models.
+
+### Validation
+
+Macro F1 gives each class equal weight. Balanced accuracy averages recall across classes. The validation interval plot shows both measures, and the heatmap exposes differences hidden by an overall average. The experiment log records the CNN tuning loss and macro F1 from its training console and the full structured Transformer history. [Validation confidence intervals](reports/tables/candidate_validation_confidence_intervals.csv) · [Training history](models/metrics/deep_learning_training_history.csv)
+
+![Validation macro F1 and balanced accuracy with 95% intervals](reports/figures/model_candidate_validation_comparison.png)
+
+![Validation F1 by class for each model](reports/figures/candidate_validation_class_f1.png)
+
+<details>
+<summary>Neural training curves</summary>
+
+![CNN and Transformer internal tuning loss and macro F1](reports/figures/deep_learning_training_history.png)
+
+</details>
+
+### Test errors by class
+
+A confusion-matrix row answers where a beat of a given true class was assigned. In the test set the CNN achieved **0.8555** F1 on S beats, compared with **0.8307** for XGBoost. On F beats, XGBoost achieved **0.8418** and the CNN achieved **0.8272**. Their overall scores are close, with different error patterns on the rare classes. [Test per-class metrics](reports/tables/candidate_test_per_class_metrics.csv) · [Raw confusion counts](reports/tables/candidate_test_confusions.csv)
+
+![Test F1 by beat class across all models](reports/figures/candidate_test_class_f1.png)
+
+![Row-normalized test confusion matrices for all seven models](reports/figures/candidate_test_confusions.png)
+
+### Ranking and confidence
+
+One-vs-rest precision–recall curves separate each class from the remaining beats and show how precision changes as recall increases. The dotted line marks the class prevalence. Macro AP averages the five class-level average-precision values. The selected-CNN report also includes per-class ROC curves and ROC AUC. [Selected CNN test metrics](reports/tables/final_selected_model_test_metrics.csv) · [Selected CNN intervals](reports/tables/final_selected_model_confidence_intervals.csv)
+
+![Test precision–recall curves by class for all seven models](reports/figures/candidate_test_precision_recall.png)
+
+<details>
+<summary>ROC curves and paired test comparisons for all models</summary>
+
+![Test ROC curves by beat class for all seven models](reports/figures/candidate_test_roc.png)
+
+![Paired test macro-F1 differences against the validation-selected CNN](reports/figures/candidate_test_paired_differences.png)
+
+</details>
+
+The reliability figure compares the predicted label’s confidence with its observed accuracy in ten equal-width bins. Expected calibration error (ECE) weights each absolute gap by the number of beats in that bin. The confidence distribution shows which bins carry the most examples. Log loss, multiclass Brier score, and reliability use probability outputs. Linear SVM margins are used for ranking metrics. [Reliability bin table](reports/tables/candidate_test_calibration.csv)
+
+![Probability reliability and confidence distribution across models](reports/figures/candidate_test_reliability.png)
+
+<details>
+<summary>Selected model ROC, precision–recall, sensitivity, and specificity</summary>
+
+![One-vs-rest ROC and precision–recall curves for the selected CNN](reports/figures/final_selected_model_roc_pr.png)
+
+![Precision, sensitivity, specificity, and F1 for the selected CNN](reports/figures/final_selected_model_per_class.png)
+
+</details>
+
+## Run locally
+
+Use Python 3.12 or newer. Download `mitbih_train.csv` and `mitbih_test.csv` and put them in `data/raw/`.
 
 ```bash
 python3 -m venv .venv
@@ -103,16 +194,21 @@ python3 -m venv .venv
 ./run_project.sh
 ```
 
-The runner validates the source data, creates splits and signal features, fits and compares the models, runs the ablation and held-out evaluation, and writes reports. Training time depends on the CPU and on GPU availability for PyTorch. Set `ECG_CLASSICAL_JOBS` to control classical-model worker counts. The default is three. Generated arrays and checkpoints stay local. The tracked tables and figures can be read without downloading the dataset.
+The runner validates the CSVs, creates the split and feature matrices, trains both model families, selects a checkpoint, and builds the figures and tables. Set `ECG_CLASSICAL_JOBS` to control classical training workers. The default is three.
+
+With saved checkpoints and processed data, refresh the comparison and signal figures without refitting.
 
 ```bash
+.venv/bin/python -m src.models.final_report
+.venv/bin/python -m src.models.test_comparison
+.venv/bin/python -m src.visualization.signal_report
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-| Notebook | Contents |
+| Notebook | What it covers |
 |---|---|
-| [01 Training EDA](notebooks/01_eda.ipynb) | Training waveforms and class imbalance |
-| [02 Signal and Features](notebooks/02_signal_and_features.ipynb) | Butterworth filtering, Fourier decomposition, spline detail, and feature extraction |
-| [03 Classical Models](notebooks/03_ml_model_training.ipynb) | Cross-validation, model fitting, and Random Forest ablation |
-| [04 Deep Learning](notebooks/04_deep_learning_models.ipynb) | Raw-waveform CNN and Transformer training |
-| [05 Final Evaluation](notebooks/05_final_evaluation.ipynb) | Model leaderboard and selected checkpoint diagnostics |
+| [01 · Training data](notebooks/01_eda.ipynb) | Waveforms and class imbalance |
+| [02 · Signal processing](notebooks/02_signal_and_features.ipynb) | Filtering, Fourier and spline decomposition, and feature extraction |
+| [03 · Classical models](notebooks/03_ml_model_training.ipynb) | Feature-based models, training folds, and ablation |
+| [04 · Deep learning](notebooks/04_deep_learning_models.ipynb) | Raw-waveform CNN and Transformer training |
+| [05 · Final evaluation](notebooks/05_final_evaluation.ipynb) | Validation selection and test diagnostics for all candidates |
