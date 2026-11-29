@@ -86,27 +86,40 @@ def _predict_deep_learning(
     return score_matrix.argmax(axis=1), score_matrix, "probability"
 
 
-def _test_score_metrics(
-    y_true: np.ndarray,
-    score_matrix: np.ndarray,
-    score_kind: str,
+def score_metrics(
+    y_true: np.ndarray, score_matrix: np.ndarray, score_kind: str
 ) -> tuple[dict[str, float | str], pd.DataFrame]:
     labels = np.arange(config.EXPECTED_NUM_CLASSES)
-    binary_targets = label_binarize(y_true, classes=labels)
+    binary = label_binarize(y_true, classes=labels)
+    class_scores = pd.DataFrame({
+        "class": labels,
+        "roc_auc_ovr": roc_auc_score(binary, score_matrix, average=None),
+        "average_precision": average_precision_score(binary, score_matrix, average=None),
+    })
+    metrics = {
+        "score_kind": score_kind,
+        "macro_roc_auc_ovr": float(class_scores["roc_auc_ovr"].mean()),
+        "macro_average_precision_ovr": float(class_scores["average_precision"].mean()),
+    }
+    if score_kind == "probability":
+        probabilities = score_matrix.astype(np.float64)
+        totals = probabilities.sum(axis=1, keepdims=True)
+        if (probabilities < 0).any() or not np.allclose(totals, 1.0, rtol=1e-5):
+            raise ValueError("Probability scores must be nonnegative and sum to one per beat.")
+        probabilities /= totals
+        metrics["log_loss"] = float(log_loss(y_true, probabilities.astype(score_matrix.dtype), labels=labels))
+        metrics["multiclass_brier_score"] = float(np.mean(np.sum((probabilities - binary) ** 2, axis=1)))
+    return metrics, class_scores
+
+
+def _test_curve_points(y_true: np.ndarray, score_matrix: np.ndarray) -> pd.DataFrame:
+    binary_targets = label_binarize(y_true, classes=np.arange(config.EXPECTED_NUM_CLASSES))
     curve_rows = []
-    auc_values = []
-    average_precision_values = []
     for class_id, class_label in enumerate(config.MITBIH_CLASS_LABELS):
         fpr, tpr, roc_thresholds = roc_curve(binary_targets[:, class_id], score_matrix[:, class_id])
         precision, recall, pr_thresholds = precision_recall_curve(
             binary_targets[:, class_id], score_matrix[:, class_id]
         )
-        class_auc = roc_auc_score(binary_targets[:, class_id], score_matrix[:, class_id])
-        class_average_precision = average_precision_score(
-            binary_targets[:, class_id], score_matrix[:, class_id]
-        )
-        auc_values.append(class_auc)
-        average_precision_values.append(class_average_precision)
         curve_rows.extend(
             {
                 "class": class_id,
@@ -130,17 +143,7 @@ def _test_score_metrics(
             for index, (class_recall, class_precision) in enumerate(zip(recall, precision))
         )
 
-    metrics: dict[str, float | str] = {
-        "score_kind": score_kind,
-        "macro_roc_auc_ovr": float(np.mean(auc_values)),
-        "macro_average_precision_ovr": float(np.mean(average_precision_values)),
-    }
-    if score_kind == "probability":
-        metrics["log_loss"] = float(log_loss(y_true, score_matrix, labels=labels))
-        metrics["multiclass_brier_score"] = float(
-            np.mean(np.sum((score_matrix - binary_targets) ** 2, axis=1))
-        )
-    return metrics, pd.DataFrame(curve_rows)
+    return pd.DataFrame(curve_rows)
 
 
 def _save_test_curves(curve_points: pd.DataFrame, model_name: str) -> None:
@@ -245,22 +248,11 @@ def evaluate_selected_model() -> tuple[dict[str, object], pd.DataFrame]:
             "validation_macro_f1": selection["validation_macro_f1"],
         }
     )
-    ranking_metrics, curve_points = _test_score_metrics(y_test, score_matrix, score_kind)
+    ranking_metrics, class_scores = score_metrics(y_test, score_matrix, score_kind)
     metrics.update(ranking_metrics)
-    per_class = per_class_metrics(y_test, predictions, model_name, "test")
-    per_class["family"] = family
-    binary_targets = label_binarize(
-        y_test,
-        classes=np.arange(config.EXPECTED_NUM_CLASSES),
-    )
-    per_class["roc_auc_ovr"] = [
-        roc_auc_score(binary_targets[:, class_id], score_matrix[:, class_id])
-        for class_id in range(config.EXPECTED_NUM_CLASSES)
-    ]
-    per_class["average_precision"] = [
-        average_precision_score(binary_targets[:, class_id], score_matrix[:, class_id])
-        for class_id in range(config.EXPECTED_NUM_CLASSES)
-    ]
+    curve_points = _test_curve_points(y_test, score_matrix)
+    per_class = per_class_metrics(y_test, predictions, model_name, "test").assign(family=family)
+    per_class = per_class.merge(class_scores, on="class")
     confidence_intervals = bootstrap_metric_intervals(
         y_test,
         predictions,

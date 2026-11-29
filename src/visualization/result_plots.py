@@ -3,6 +3,17 @@ import pandas as pd
 import seaborn as sns
 
 
+MODEL_LABELS = {
+    "residual_cnn_1d": "Residual 1D CNN",
+    "xgboost": "XGBoost",
+    "random_forest": "Morphology Random Forest",
+    "random_forest_features": "Feature-only Random Forest",
+    "ecg_transformer": "ECG Transformer",
+    "logistic_regression": "Logistic Regression",
+    "linear_svm": "Linear SVM",
+}
+
+
 def save_confusion_matrix(
     matrix: pd.DataFrame,
     output_path,

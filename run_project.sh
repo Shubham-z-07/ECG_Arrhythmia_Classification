@@ -31,3 +31,7 @@ fi
 "$PYTHON" -m src.models.sanity_checks
 
 "$PYTHON" -m src.ml_models.final_report
+
+"$PYTHON" -m src.models.test_comparison
+
+"$PYTHON" -m src.visualization.signal_report

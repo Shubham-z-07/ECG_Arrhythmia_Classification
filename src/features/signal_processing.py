@@ -2,14 +2,14 @@ import numpy as np
 from scipy import signal
 
 
-def butterworth_filter(
-    x: np.ndarray,
+def butterworth_sections(
     lowcut: float | None = 0.5,
     highcut: float | None = 45.0,
     fs: float = 125.0,
     order: int = 3,
-) -> np.ndarray:
-    """Apply a Butterworth filter along the time axis."""
+) -> np.ndarray | None:
+    """Design the Butterworth sections used to filter and plot the ECG."""
+
     nyquist = 0.5 * fs
     if lowcut is not None and highcut is not None:
         btype = "bandpass"
@@ -21,9 +21,22 @@ def butterworth_filter(
         btype = "lowpass"
         wn = highcut / nyquist
     else:
-        return x.astype(np.float32, copy=True)
+        return None
 
-    sos = signal.butter(order, wn, btype=btype, output="sos")
+    return signal.butter(order, wn, btype=btype, output="sos")
+
+
+def butterworth_filter(
+    x: np.ndarray,
+    lowcut: float | None = 0.5,
+    highcut: float | None = 45.0,
+    fs: float = 125.0,
+    order: int = 3,
+) -> np.ndarray:
+    """Apply a Butterworth filter along the time axis."""
+    sos = butterworth_sections(lowcut, highcut, fs, order)
+    if sos is None:
+        return x.astype(np.float32, copy=True)
     return signal.sosfiltfilt(sos, x, axis=1).astype(np.float32)
 
 

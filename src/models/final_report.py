@@ -1,6 +1,7 @@
 """Publish shared-validation comparisons and held-out test results for the winner."""
 
 import json
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
@@ -10,17 +11,9 @@ import seaborn as sns
 
 from src import config
 from src.models.evaluate import bootstrap_confusion_intervals
+from src.visualization.benchmark_plots import plot_ablation, plot_paired_differences
+from src.visualization.result_plots import MODEL_LABELS
 
-
-MODEL_LABELS = {
-    "residual_cnn_1d": "Residual 1D CNN",
-    "xgboost": "XGBoost",
-    "random_forest": "Morphology Random Forest",
-    "random_forest_features": "Feature-only Random Forest",
-    "ecg_transformer": "ECG Transformer",
-    "logistic_regression": "Logistic Regression",
-    "linear_svm": "Linear SVM",
-}
 
 
 def _validation_diagnostics(candidates: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -61,7 +54,9 @@ def _validation_diagnostics(candidates: pd.DataFrame) -> tuple[pd.DataFrame, pd.
     return per_class, pd.concat(intervals, ignore_index=True)
 
 
-def _plot_validation(candidates: pd.DataFrame, intervals: pd.DataFrame, per_class: pd.DataFrame) -> None:
+def plot_model_intervals(
+    candidates: pd.DataFrame, intervals: pd.DataFrame, output: Path, title: str
+) -> None:
     order = candidates["model"].tolist()
     family_colors = {"classical": "#166d80", "deep_learning": "#b74e36"}
     figure, axes = plt.subplots(1, 2, figsize=(11, 5), sharey=True, layout="constrained")
@@ -85,16 +80,18 @@ def _plot_validation(candidates: pd.DataFrame, intervals: pd.DataFrame, per_clas
     axes[0].invert_yaxis()
     for label, family in zip(axes[0].get_yticklabels(), candidates["family"]):
         label.set_color(family_colors[family])
-    figure.suptitle("Shared validation comparison · 95% beat-level bootstrap intervals")
-    figure.savefig(config.FIGURES_DIR / "model_candidate_validation_comparison.png", dpi=160)
+    figure.suptitle(title)
+    figure.savefig(output, dpi=160)
     plt.close(figure)
 
+
+def plot_class_f1(order: list[str], per_class: pd.DataFrame, output: Path, title: str) -> None:
     scores = per_class.pivot(index="model", columns="class_label", values="f1")
     scores = scores.reindex(index=order, columns=config.MITBIH_CLASS_LABELS).rename(index=MODEL_LABELS)
     figure, axis = plt.subplots(figsize=(8, 4.7), layout="constrained")
     sns.heatmap(scores, ax=axis, annot=True, fmt=".3f", cmap="crest", vmin=0, vmax=1, cbar_kws={"label": "F1"})
-    axis.set(title="Shared validation F1 by beat class", xlabel="MIT-BIH label", ylabel="")
-    figure.savefig(config.FIGURES_DIR / "candidate_validation_class_f1.png", dpi=160)
+    axis.set(title=title, xlabel="MIT-BIH label", ylabel="")
+    figure.savefig(output, dpi=160)
     plt.close(figure)
 
 
@@ -127,7 +124,23 @@ def main() -> None:
     (config.TABLES_DIR / "final_model_selection.json").write_text(
         json.dumps(selection, indent=2), encoding="utf-8"
     )
-    _plot_validation(candidates, validation_intervals, validation_per_class)
+    plot_model_intervals(
+        candidates, validation_intervals,
+        config.FIGURES_DIR / "model_candidate_validation_comparison.png",
+        "Shared validation comparison · 95% beat-level bootstrap intervals",
+    )
+    plot_class_f1(
+        candidates["model"].tolist(), validation_per_class,
+        config.FIGURES_DIR / "candidate_validation_class_f1.png",
+        "Shared validation F1 by beat class",
+    )
+
+    ablation = config.TABLES_DIR / "random_forest_feature_ablation.csv"
+    paired = config.TABLES_DIR / "random_forest_paired_validation.csv"
+    if ablation.is_file():
+        plot_ablation(pd.read_csv(ablation))
+    if paired.is_file():
+        plot_paired_differences(pd.read_csv(paired), "random_forest_validation_differences.png")
 
     per_class_plot_data = per_class.melt(
         id_vars=["class", "class_label", "class_name"],
