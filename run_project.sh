@@ -22,8 +22,6 @@ fi
 
 "$PYTHON" -m src.ml_models.train_models
 
-"$PYTHON" -m src.models.ablation
-
 "$PYTHON" -m src.deep_learning.train
 
 "$PYTHON" -m src.models.final_evaluation

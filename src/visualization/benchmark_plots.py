@@ -98,33 +98,6 @@ def plot_test_reliability(bins: pd.DataFrame, summary: pd.DataFrame) -> None:
     plt.close(figure)
 
 
-def plot_ablation(results: pd.DataFrame) -> None:
-    labels = {
-        "legacy": "Legacy features",
-        "all_engineered_features": "Full feature set",
-        "without_fourier_bands": "Without Fourier bands",
-        "without_spline_details": "Without spline details",
-    }
-    figure, axis = plt.subplots(figsize=(9, 3.2), layout="constrained")
-    position = np.arange(len(results))
-    scores = results["macro_f1"]
-    reference = results.loc[results["feature_set"] == "all_engineered_features", "macro_f1"].iloc[0]
-    axis.axvline(reference, linestyle="--", label="Full feature set", color="#687286")
-    axis.scatter(scores, position, s=47, color="#226780", zorder=3)
-    for x, y in zip(scores, position):
-        axis.annotate(f"{x:.4f}", (x, y), xytext=(7, 0), textcoords="offset points", va="center")
-    ticks = [f"{labels[name]} ({count} features)" for name, count in zip(results["feature_set"], results["feature_count"])]
-    axis.set_yticks(position, ticks)
-    axis.invert_yaxis()
-    axis.set(xlabel="Validation macro F1", title="Random Forest feature ablation",
-             xlim=(scores.min() - .004, scores.max() + .012))
-    axis.spines[["top", "right", "left"]].set_visible(False)
-    axis.tick_params(axis="y", length=0)
-    axis.grid(axis="x", alpha=.18)
-    figure.savefig(config.FIGURES_DIR / "random_forest_ablation.png", dpi=150)
-    plt.close(figure)
-
-
 def plot_paired_differences(results: pd.DataFrame, filename: str) -> None:
     reference = results["reference"].iloc[0]
     reference_label = MODEL_LABELS.get(reference, reference)

@@ -2,7 +2,7 @@
 
 I wanted to see how far engineered signal features could go against neural networks on the same ECG beats. This project follows that comparison from the beat CSVs through filtering, feature extraction, model training, and error analysis.
 
-Every beat is classified as **N** (normal group), **S** (supraventricular ectopic), **V** (ventricular ectopic), **F** (fusion), or **Q** (paced, mixed paced, or unclassifiable group). The classical models share 166 features. A second Random Forest adds training-template distances, while a residual CNN and a Transformer learn from the 187 waveform samples.
+Every beat is classified as **N** (normal group), **S** (supraventricular ectopic), **V** (ventricular ectopic), **F** (fusion), or **Q** (paced, mixed paced, or unclassifiable group). The classical models share 166 features. Random Forest adds training-template distances. A residual CNN and a Transformer learn from the 187 waveform samples.
 
 [Results](#results) · [Dataset](#dataset) · [Signal processing](#signal-processing) · [Random Forest](#random-forest) · [Evaluation](#evaluation) · [Run locally](#run-locally)
 
@@ -15,14 +15,13 @@ The residual 1D CNN led validation with **0.9321 macro F1**. On 21,892 test beat
 | 1 | **Residual 1D CNN** | **0.9321** | **0.9266** | **0.9174** | 0.9510 |
 | 2 | XGBoost | 0.9284 | 0.9242 | 0.9024 | **0.9515** |
 | 3 | Random Forest | 0.9237 | 0.9123 | 0.8906 | 0.9409 |
-| 4 | Feature-only Random Forest | 0.8954 | 0.8922 | 0.8419 | 0.9358 |
-| 5 | ECG Transformer | 0.8703 | 0.8603 | 0.8807 | 0.9091 |
-| 6 | Logistic Regression | 0.8694 | 0.8555 | 0.8106 | 0.8767 |
-| 7 | Linear SVM | 0.8548 | 0.8459 | 0.7986 | 0.8781 |
+| 4 | ECG Transformer | 0.8703 | 0.8603 | 0.8807 | 0.9091 |
+| 5 | Logistic Regression | 0.8694 | 0.8555 | 0.8106 | 0.8767 |
+| 6 | Linear SVM | 0.8548 | 0.8459 | 0.7986 | 0.8781 |
 
-The order comes from shared validation. The test columns compare the seven frozen checkpoints after selection. In the paired test comparison, CNN minus XGBoost was **+0.0023 macro F1** with a 95% interval of **−0.0059 to +0.0108**. [Validation leaderboard](reports/tables/final_model_comparison.csv) · [Test metrics](reports/tables/candidate_test_metrics.csv) · [Paired test differences](reports/tables/candidate_test_paired_differences.csv)
+The order comes from shared validation. The test columns compare the six frozen checkpoints after selection. In the paired test comparison, CNN minus XGBoost was **+0.0023 macro F1** with a 95% interval of **−0.0059 to +0.0108**. [Validation leaderboard](reports/tables/final_model_comparison.csv) · [Test metrics](reports/tables/candidate_test_metrics.csv) · [Paired test differences](reports/tables/candidate_test_paired_differences.csv)
 
-![Test macro F1 and balanced accuracy for seven models, with confidence intervals](reports/figures/candidate_test_comparison.png)
+![Test macro F1 and balanced accuracy for six models, with confidence intervals](reports/figures/candidate_test_comparison.png)
 
 ## Dataset
 
@@ -105,7 +104,7 @@ The curves below show the median of selected descriptors across **training beats
 
 ## Random Forest
 
-The feature-only forest uses the same 166 columns as Logistic Regression, Linear SVM, and XGBoost. Random Forest adds **25 features** from a class-specific search of training beats. Each class index uses early waveform coordinates, window means, and duration scaled by 2.5. Comparing the retrieved templates over all 32 waveform coordinates lets the later part of the beat influence the distances.
+Random Forest adds **25 features** to the 166 shared signal features using class-specific searches of training beats. Each class index uses early waveform coordinates, window means, and duration scaled by 2.5. Comparing the retrieved templates over all 32 waveform coordinates lets the later part of the beat influence the distances.
 
 Each of the five classes contributes the following measurements.
 
@@ -117,13 +116,7 @@ Each of the five classes contributes the following measurements.
 
 Each training beat is excluded from its own template search. Each cross-validation fold builds its indices from its fit rows. Out-of-fold training predictions tune the minority-class score multipliers for macro F1, with the normal group fixed at 1. The final **256-tree** forest uses entropy splits and bootstrap draws of 85% of the training-set size, selected through training-fold comparisons with a Gini configuration. [Cross-validation tuning](models/metrics/classical_cross_validation_tuning.csv)
 
-### Feature ablation
-
-The experiments below hold the feature-only Random Forest settings fixed and change the input columns. The full feature set adds **0.0261** validation macro F1 over the legacy input. Removing spline details costs **0.0014**. Removing Fourier bands raises the measured score by **0.0019** in this control. The Fourier block also provides time-local band measurements that can be inspected on the beat waveform. [Ablation results](reports/tables/random_forest_feature_ablation.csv)
-
-![Validation macro F1 for the four feature ablations](reports/figures/random_forest_ablation.png)
-
-Template matching and score adjustment together lift validation macro F1 from **0.8954 to 0.9237** over the feature-only forest. The paired 95% interval for that gain is **+0.0178 to +0.0390**. Against the CNN, the forest’s paired validation difference is **−0.0084** with an interval of **−0.0194 to +0.0016**. [Paired validation comparisons](reports/tables/random_forest_paired_validation.csv)
+Against the CNN, the forest’s paired validation difference is **−0.0084 macro F1** with a 95% interval of **−0.0194 to +0.0016**. [Paired validation comparisons](reports/tables/random_forest_paired_validation.csv)
 
 ![Paired validation macro-F1 differences for Random Forest](reports/figures/random_forest_validation_differences.png)
 
@@ -131,7 +124,7 @@ Template matching and score adjustment together lift validation macro F1 from **
 
 Classical hyperparameters are tuned with three stratified folds inside the training partition. The residual CNN and Transformer use weighted cross-entropy, AdamW, and waveform augmentation. Their checkpoint epoch is selected on an internal training split. The CNN uses convolution, residual blocks, and global average pooling. The Transformer embeds overlapping seven-sample patches at stride four, producing 47 learned tokens with position information. Both models take the CSV waveform as input. [Model training and architectures](src/deep_learning)
 
-All seven candidates are evaluated on the same validation beats. The highest validation macro F1 selects the checkpoint, with accuracy as the first tie-breaker. The selected checkpoint is recorded with its SHA-256 hash. The frozen test comparison preserves that validation order and measures the resulting predictions on the supplied test beats. The 95% intervals use 1,000 bootstrap draws within true classes. Paired comparisons resample the same beats for both models.
+All six candidates are evaluated on the same validation beats. The highest validation macro F1 selects the checkpoint, with accuracy as the first tie-breaker. The selected checkpoint is recorded with its SHA-256 hash. The frozen test comparison preserves that validation order and measures the resulting predictions on the supplied test beats. The 95% intervals use 1,000 bootstrap draws within true classes. Paired comparisons resample the same beats for both models.
 
 ### Validation
 
@@ -154,18 +147,18 @@ A confusion-matrix row answers where a beat of a given true class was assigned. 
 
 ![Test F1 by beat class across all models](reports/figures/candidate_test_class_f1.png)
 
-![Row-normalized test confusion matrices for all seven models](reports/figures/candidate_test_confusions.png)
+![Row-normalized test confusion matrices for all six models](reports/figures/candidate_test_confusions.png)
 
 ### Ranking and confidence
 
 One-vs-rest precision–recall curves separate each class from the remaining beats and show how precision changes as recall increases. The dotted line marks the class prevalence. Macro AP averages the five class-level average-precision values. The selected-CNN report also includes per-class ROC curves and ROC AUC. [Selected CNN test metrics](reports/tables/final_selected_model_test_metrics.csv) · [Selected CNN intervals](reports/tables/final_selected_model_confidence_intervals.csv)
 
-![Test precision–recall curves by class for all seven models](reports/figures/candidate_test_precision_recall.png)
+![Test precision–recall curves by class for all six models](reports/figures/candidate_test_precision_recall.png)
 
 <details>
 <summary>ROC curves and paired test comparisons for all models</summary>
 
-![Test ROC curves by beat class for all seven models](reports/figures/candidate_test_roc.png)
+![Test ROC curves by beat class for all six models](reports/figures/candidate_test_roc.png)
 
 ![Paired test macro-F1 differences against the validation-selected CNN](reports/figures/candidate_test_paired_differences.png)
 
@@ -209,6 +202,6 @@ With saved checkpoints and processed data, refresh the comparison and signal fig
 |---|---|
 | [01 · Training data](notebooks/01_eda.ipynb) | Waveforms and class imbalance |
 | [02 · Signal processing](notebooks/02_signal_and_features.ipynb) | Filtering, Fourier and spline decomposition, and feature extraction |
-| [03 · Classical models](notebooks/03_ml_model_training.ipynb) | Feature-based models, training folds, and ablation |
+| [03 · Classical models](notebooks/03_ml_model_training.ipynb) | Feature-based models and training folds |
 | [04 · Deep learning](notebooks/04_deep_learning_models.ipynb) | Raw-waveform CNN and Transformer training |
 | [05 · Final evaluation](notebooks/05_final_evaluation.ipynb) | Validation selection and test diagnostics for all candidates |

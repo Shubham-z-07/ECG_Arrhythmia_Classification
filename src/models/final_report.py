@@ -11,7 +11,7 @@ import seaborn as sns
 
 from src import config
 from src.models.evaluate import bootstrap_confusion_intervals
-from src.visualization.benchmark_plots import plot_ablation, plot_paired_differences
+from src.visualization.benchmark_plots import plot_paired_differences
 from src.visualization.result_plots import MODEL_LABELS
 
 
@@ -135,10 +135,7 @@ def main() -> None:
         "Shared validation F1 by beat class",
     )
 
-    ablation = config.TABLES_DIR / "random_forest_feature_ablation.csv"
     paired = config.TABLES_DIR / "random_forest_paired_validation.csv"
-    if ablation.is_file():
-        plot_ablation(pd.read_csv(ablation))
     if paired.is_file():
         plot_paired_differences(pd.read_csv(paired), "random_forest_validation_differences.png")
 

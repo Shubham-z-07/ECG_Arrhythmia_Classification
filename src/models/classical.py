@@ -6,7 +6,6 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, clone
-from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import ParameterGrid, StratifiedKFold
 from sklearn.pipeline import Pipeline
@@ -94,16 +93,6 @@ def model_specs(feature_names: list[str] | None = None) -> list[ModelSpec]:
                 ]
             ),
             param_grid=[{"model__C": [0.1, 1.0], "model__class_weight": [None, "balanced"]}],
-        ),
-        ModelSpec(
-            name="random_forest_features",
-            estimator=RandomForestClassifier(
-                n_estimators=96, max_samples=0.70, n_jobs=jobs, random_state=config.RANDOM_SEED
-            ),
-            param_grid=[
-                {"class_weight": [None, "balanced_subsample"], "max_features": ["sqrt"], "min_samples_leaf": [1]},
-            ],
-            cv_n_estimators=32,
         ),
         ModelSpec(
             name="random_forest",

@@ -11,10 +11,6 @@ accuracy,0.9847524413225972,0.9830963394437782,0.9865227571240934,1000,stratifie
 balanced_accuracy,0.9001800699026035,0.883082078153552,0.9164907815302097,1000,stratified percentile bootstrap,42,random_forest,classical
 macro_f1,0.9237058594695838,0.9113957633812081,0.9352878301621478,1000,stratified percentile bootstrap,42,random_forest,classical
 weighted_f1,0.9844336910430211,0.9827021634665989,0.9862656329092461,1000,stratified percentile bootstrap,42,random_forest,classical
-accuracy,0.9804694192222032,0.978699103420707,0.982296841985038,1000,stratified percentile bootstrap,42,random_forest_features,classical
-balanced_accuracy,0.8424541809335248,0.8233183810635555,0.8604968030770843,1000,stratified percentile bootstrap,42,random_forest_features,classical
-macro_f1,0.8953904033916589,0.8807927045101899,0.9083249084948519,1000,stratified percentile bootstrap,42,random_forest_features,classical
-weighted_f1,0.9791843863969606,0.9771260009157998,0.9812027146177674,1000,stratified percentile bootstrap,42,random_forest_features,classical
 accuracy,0.9707041288333048,0.9683056364570841,0.9732168351322026,1000,stratified percentile bootstrap,42,ecg_transformer,deep_learning
 balanced_accuracy,0.8957303370681455,0.8794561231001411,0.9121990521417408,1000,stratified percentile bootstrap,42,ecg_transformer,deep_learning
 macro_f1,0.8702651029130862,0.8574470597975952,0.8836589229871058,1000,stratified percentile bootstrap,42,ecg_transformer,deep_learning

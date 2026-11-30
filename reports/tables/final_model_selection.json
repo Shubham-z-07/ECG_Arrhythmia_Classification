@@ -1,9 +1,9 @@
 {
   "model": "residual_cnn_1d",
   "family": "deep_learning",
-  "selected_at_utc": "2026-11-29T15:48:31.852281+00:00",
+  "selected_at_utc": "2026-11-30T04:27:09.810653+00:00",
   "validation_rank": 1,
-  "candidate_count": 7,
+  "candidate_count": 6,
   "selection_metric": "validation_macro_f1",
   "validation_macro_f1": 0.9320963878298408,
   "validation_accuracy": 0.9881217520415738,
