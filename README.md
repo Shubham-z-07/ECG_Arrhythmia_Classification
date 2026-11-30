@@ -4,7 +4,7 @@ I wanted to see how far engineered signal features could go against neural netwo
 
 Every beat is classified as **N** (normal group), **S** (supraventricular ectopic), **V** (ventricular ectopic), **F** (fusion), or **Q** (paced, mixed paced, or unclassifiable group). The classical models share 166 features. A second Random Forest adds training-template distances, while a residual CNN and a Transformer learn from the 187 waveform samples.
 
-[Results](#results) · [Dataset](#dataset) · [Signal processing](#signal-processing) · [Random Forest](#morphology-random-forest) · [Evaluation](#evaluation) · [Run locally](#run-locally)
+[Results](#results) · [Dataset](#dataset) · [Signal processing](#signal-processing) · [Random Forest](#random-forest) · [Evaluation](#evaluation) · [Run locally](#run-locally)
 
 ## Results
 
@@ -14,7 +14,7 @@ The residual 1D CNN led validation with **0.9321 macro F1**. On 21,892 test beat
 |---:|---|---:|---:|---:|---:|
 | 1 | **Residual 1D CNN** | **0.9321** | **0.9266** | **0.9174** | 0.9510 |
 | 2 | XGBoost | 0.9284 | 0.9242 | 0.9024 | **0.9515** |
-| 3 | Morphology Random Forest | 0.9237 | 0.9123 | 0.8906 | 0.9409 |
+| 3 | Random Forest | 0.9237 | 0.9123 | 0.8906 | 0.9409 |
 | 4 | Feature-only Random Forest | 0.8954 | 0.8922 | 0.8419 | 0.9358 |
 | 5 | ECG Transformer | 0.8703 | 0.8603 | 0.8807 | 0.9091 |
 | 6 | Logistic Regression | 0.8694 | 0.8555 | 0.8106 | 0.8767 |
@@ -103,9 +103,9 @@ The curves below show the median of selected descriptors across **training beats
 
 ![Training class signatures for Fourier energy, early energy, and spline detail](reports/figures/ecg_feature_signatures.png)
 
-## Morphology Random Forest
+## Random Forest
 
-The feature-only forest uses the same 166 columns as Logistic Regression, Linear SVM, and XGBoost. The morphology forest adds **25 features** from a class-specific search of training beats. Each class index uses early waveform coordinates, window means, and duration scaled by 2.5. The retrieved templates are also compared over all 32 waveform coordinates so later morphology can influence the distances.
+The feature-only forest uses the same 166 columns as Logistic Regression, Linear SVM, and XGBoost. Random Forest adds **25 features** from a class-specific search of training beats. Each class index uses early waveform coordinates, window means, and duration scaled by 2.5. Comparing the retrieved templates over all 32 waveform coordinates lets the later part of the beat influence the distances.
 
 Each of the five classes contributes the following measurements.
 
@@ -125,7 +125,7 @@ The experiments below hold the feature-only Random Forest settings fixed and cha
 
 Template matching and score adjustment together lift validation macro F1 from **0.8954 to 0.9237** over the feature-only forest. The paired 95% interval for that gain is **+0.0178 to +0.0390**. Against the CNN, the forest’s paired validation difference is **−0.0084** with an interval of **−0.0194 to +0.0016**. [Paired validation comparisons](reports/tables/random_forest_paired_validation.csv)
 
-![Paired validation macro-F1 differences for Morphology Random Forest](reports/figures/random_forest_validation_differences.png)
+![Paired validation macro-F1 differences for Random Forest](reports/figures/random_forest_validation_differences.png)
 
 ## Evaluation
 
