@@ -191,6 +191,27 @@ python3 -m venv .venv
 
 The runner validates the CSVs, creates the split and feature matrices, trains both model families, selects a checkpoint, and builds the figures and tables. Set `ECG_CLASSICAL_JOBS` to control classical training workers. The default is three.
 
+### Neural training experiments
+
+Use `python -m src.deep_learning.train --help` to see the training options. Both models expose epoch limits, batch size, early stopping, learning rate, and weight decay. For the CNN, use `--cnn-channels` and `--cnn-dropout`. For the Transformer, use `--transformer-width`, `--transformer-layers`, and `--transformer-dropout`.
+
+The commands below reproduce the shorter neural runs. `--output-dir` puts the checkpoints, figures, and metrics in each run's directory. `--evaluate-test` scores the saved checkpoint after epoch selection. The metrics directory includes the training settings and architecture in `deep_learning_experiment.json`.
+
+```bash
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 .venv/bin/python -m src.deep_learning.train \
+  --models residual_cnn_1d --epochs 12 --output-dir runs/neural-cnn-short --evaluate-test
+OMP_NUM_THREADS=3 MKL_NUM_THREADS=3 .venv/bin/python -m src.deep_learning.train \
+  --models ecg_transformer --epochs 10 --output-dir runs/neural-transformer-short --evaluate-test
+```
+
+The CPU experiment uses the standard model widths, depths, dropout, and optimizer settings. The shorter runs limit the number of training epochs and select a checkpoint within each limit. All three scores below use the same 21,892 test beats. [Experiment scores and checkpoint hashes](reports/tables/neural_epoch_limit_experiment.csv)
+
+| Model | Epoch limit | Selected epoch | Test macro F1 | Standard test macro F1 |
+|:---|---:|---:|---:|---:|
+| Random Forest reference | — | — | **0.9143** | 0.9143 |
+| Residual 1D CNN | 12 | 10 | 0.9063 | 0.9266 |
+| ECG Transformer | 10 | 10 | 0.8594 | 0.8603 |
+
 With saved checkpoints and processed data, refresh the comparison and signal figures without refitting.
 
 ```bash
