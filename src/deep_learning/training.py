@@ -3,8 +3,6 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
-from math import isfinite
-from pathlib import Path
 import random
 
 import matplotlib.pyplot as plt
@@ -105,20 +103,10 @@ def train_candidates(
     patience: int = 5,
     learning_rate: float = 1e-3,
     candidate_names: tuple[str, ...] | None = None,
-    *,
-    weight_decay: float = 1e-4,
-    cnn_channels: int = 32,
-    cnn_dropout: float = 0.25,
-    transformer_width: int = 64,
-    transformer_layers: int = 2,
-    transformer_dropout: float = 0.1,
-    output_dir: Path | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Train deep-learning candidates and score them on validation data only."""
-    if max_epochs < 1 or batch_size < 1 or patience < 1 or not isfinite(learning_rate) or learning_rate <= 0:
-        raise ValueError("Epochs, batch size, patience, and learning rate must all be positive.")
-    if not isfinite(weight_decay) or weight_decay < 0:
-        raise ValueError("Weight decay must be finite and nonnegative.")
+    if max_epochs < 1 or batch_size < 1 or patience < 1 or learning_rate <= 0:
+        raise ValueError("Epochs, batch size, and patience must be positive; learning rate must be greater than zero.")
 
     names = tuple(MODEL_FACTORIES) if candidate_names is None else candidate_names
     if not names or len(names) != len(set(names)) or set(names).difference(MODEL_FACTORIES):
@@ -172,33 +160,9 @@ def train_candidates(
     class_weights /= class_weights.mean()
     criterion = nn.CrossEntropyLoss(weight=torch.tensor(class_weights, dtype=torch.float32, device=device))
 
-    checkpoints = output_dir / "checkpoints" if output_dir is not None else config.CHECKPOINTS_DIR
-    metrics_dir = output_dir / "metrics" if output_dir is not None else config.METRICS_DIR
-    figures = output_dir / "figures" if output_dir is not None else config.FIGURES_DIR
-    for directory in (checkpoints, metrics_dir, figures):
-        directory.mkdir(parents=True, exist_ok=True)
-    validation_path = config.DEEP_LEARNING_VALIDATION_METRICS_CSV
-    per_class_path = config.DEEP_LEARNING_VALIDATION_PER_CLASS_CSV
-    history_path = config.DEEP_LEARNING_HISTORY_CSV
-    experiment_path = config.DEEP_LEARNING_EXPERIMENT_JSON
-    if output_dir is not None:
-        validation_path, per_class_path, history_path, experiment_path = (
-            metrics_dir / path.name for path in (validation_path, per_class_path, history_path, experiment_path)
-        )
-
-    training_settings = {
-        "max_epochs": max_epochs,
-        "batch_size": batch_size,
-        "early_stopping_patience": patience,
-        "learning_rate": learning_rate,
-        "weight_decay": weight_decay,
-        "optimizer": "AdamW",
-        "class_weighting": "square-root inverse frequency",
-        "augmentation": "random amplitude scaling and additive Gaussian noise",
-        "early_stopping_metric": "internal training-partition tuning macro F1",
-        "candidate_comparison_split": "held-out validation",
-    }
-    model_settings = {}
+    config.CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
+    config.METRICS_DIR.mkdir(parents=True, exist_ok=True)
+    config.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
     history_rows = []
     validation_rows = []
@@ -207,15 +171,10 @@ def train_candidates(
         _set_seed(config.RANDOM_SEED)
         train_loader.generator.manual_seed(config.RANDOM_SEED)
         model_init = {"num_classes": config.EXPECTED_NUM_CLASSES}
-        if model_name == "residual_cnn_1d":
-            model_init.update(base_channels=cnn_channels, dropout=cnn_dropout)
-        elif model_name == "ecg_transformer":
-            model_init.update(
-                patch_stride=4, d_model=transformer_width, num_layers=transformer_layers, dropout=transformer_dropout,
-            )
-        model_settings[model_name] = model_init
+        if model_name == "ecg_transformer":
+            model_init["patch_stride"] = 4
         model = MODEL_FACTORIES[model_name](**model_init).to(device)
-        optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=1e-4)
         scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
             optimizer, mode="max", factor=0.5, patience=2
         )
@@ -281,13 +240,12 @@ def train_candidates(
                 "num_classes": config.EXPECTED_NUM_CLASSES,
                 "input_length": config.ECG_BEAT_LENGTH,
                 "model_init": model_init,
-                "training_settings": training_settings,
                 "validation_batch_size": batch_size,
                 "best_tuning_macro_f1": best_macro_f1,
                 "best_epoch": best_epoch,
                 "random_seed": config.RANDOM_SEED,
             },
-            checkpoints / f"{model_name}.pt",
+            config.CHECKPOINTS_DIR / f"{model_name}.pt",
         )
         best_row["family"] = "deep_learning"
         best_row["best_epoch"] = best_epoch
@@ -305,11 +263,11 @@ def train_candidates(
             validation_predictions,
             labels=list(range(config.EXPECTED_NUM_CLASSES)),
         )
-        matrix.to_csv(metrics_dir / f"{model_name}_validation_confusion_matrix.csv")
+        matrix.to_csv(config.METRICS_DIR / f"{model_name}_validation_confusion_matrix.csv")
         figure = plot_confusion_matrix(
             matrix,
             title=f"{model_name}: validation confusion matrix",
-            output_path=figures / f"{model_name}_validation_confusion_matrix.png",
+            output_path=config.FIGURES_DIR / f"{model_name}_validation_confusion_matrix.png",
         )
         plt.close(figure)
 
@@ -319,9 +277,9 @@ def train_candidates(
 
     history = pd.DataFrame(history_rows)
     validation_per_class = pd.concat(validation_per_class_rows, ignore_index=True)
-    validation_summary.to_csv(validation_path, index=False)
-    validation_per_class.to_csv(per_class_path, index=False)
-    history.to_csv(history_path, index=False)
+    validation_summary.to_csv(config.DEEP_LEARNING_VALIDATION_METRICS_CSV, index=False)
+    validation_per_class.to_csv(config.DEEP_LEARNING_VALIDATION_PER_CLASS_CSV, index=False)
+    history.to_csv(config.DEEP_LEARNING_HISTORY_CSV, index=False)
     experiment = {
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "random_seed": config.RANDOM_SEED,
@@ -336,21 +294,30 @@ def train_candidates(
             "fit_samples": len(y_fit),
             "tuning_samples": len(y_tuning),
         },
-        "training": training_settings,
-        "model_init": model_settings,
+        "training": {
+            "max_epochs": max_epochs,
+            "batch_size": batch_size,
+            "early_stopping_patience": patience,
+            "learning_rate": learning_rate,
+            "optimizer": "AdamW",
+            "class_weighting": "square-root inverse frequency",
+            "augmentation": "random amplitude scaling and additive Gaussian noise",
+            "early_stopping_metric": "internal training-partition tuning macro F1",
+            "candidate_comparison_split": "held-out validation",
+        },
         "candidate_models": list(names),
         "transformer_patch_stride": 4 if "ecg_transformer" in names else None,
     }
-    experiment_path.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
+    config.DEEP_LEARNING_EXPERIMENT_JSON.write_text(json.dumps(experiment, indent=2), encoding="utf-8")
 
     history_figure = plot_training_history(
-        history, figures / "deep_learning_training_history.png"
+        history, config.FIGURES_DIR / "deep_learning_training_history.png"
     )
     plt.close(history_figure)
     comparison_figure = plot_model_comparison(
         validation_summary.assign(split="validation"),
         split="validation",
-        output_path=figures / "deep_learning_validation_comparison.png",
+        output_path=config.FIGURES_DIR / "deep_learning_validation_comparison.png",
     )
     plt.close(comparison_figure)
     print("Deep-learning validation candidates")

@@ -19,7 +19,6 @@ env/
 data/raw/*.csv
 data/processed/*
 models/checkpoints/*
-runs/neural-*/
 
 # Keep directory placeholders if added later
 !data/processed/.gitkeep

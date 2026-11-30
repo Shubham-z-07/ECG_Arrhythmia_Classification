@@ -1,4 +1,3 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +10,6 @@ from torch import nn
 from src import config
 from src.deep_learning import training
 from src.deep_learning.models import ECGTransformer
-from src.deep_learning.train import score_test
 from src.models.final_evaluation import _predict_deep_learning
 
 
@@ -110,37 +108,6 @@ class DeepLearningTrainingTests(unittest.TestCase):
         self.assertEqual(kind, "probability")
         np.testing.assert_array_equal(predictions, expected.argmax(axis=1))
         np.testing.assert_allclose(scores, expected, atol=2e-6)
-
-    def test_custom_training_settings_round_trip_in_a_run_directory(self) -> None:
-        rng = np.random.default_rng(42)
-        y_train = np.repeat(np.arange(config.EXPECTED_NUM_CLASSES), 15)
-        y_validation = np.repeat(np.arange(config.EXPECTED_NUM_CLASSES), 5)
-        x_train = rng.normal(size=(len(y_train), config.ECG_BEAT_LENGTH)).astype(np.float32)
-        x_validation = rng.normal(size=(len(y_validation), config.ECG_BEAT_LENGTH)).astype(np.float32)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            output = root / "experiment"
-            signals, labels = root / "test_signals.npy", root / "test_labels.npy"
-            np.save(signals, x_validation)
-            np.save(labels, y_validation)
-            with (
-                patch.object(training, "_load_splits", return_value=(x_train, y_train, x_validation, y_validation)),
-                patch.multiple(config, CHECKPOINTS_DIR=root / "default", X_TEST_RAW_NPY=signals, Y_TEST_NPY=labels),
-            ):
-                results = training.train_candidates(
-                    max_epochs=1, batch_size=25, weight_decay=0, cnn_channels=8, cnn_dropout=0.3,
-                    transformer_width=12, transformer_layers=1, transformer_dropout=0.2, output_dir=output,
-                )
-                metrics = score_test(results["summary"]["model"].tolist(), output)
-            self.assertFalse((root / "default").exists())
-            self.assertEqual(set(metrics["model"]), {"residual_cnn_1d", "ecg_transformer"})
-            self.assertTrue(metrics["split"].eq("test").all())
-            self.assertTrue(metrics["checkpoint_sha256"].str.fullmatch("[0-9a-f]{64}").all())
-            self.assertTrue((output / "metrics" / "deep_learning_test_metrics.csv").is_file())
-            experiment = json.loads((output / "metrics" / config.DEEP_LEARNING_EXPERIMENT_JSON.name).read_text())
-            self.assertEqual(experiment["training"]["weight_decay"], 0)
-            self.assertEqual(experiment["model_init"]["residual_cnn_1d"]["base_channels"], 8)
-            self.assertEqual(experiment["model_init"]["ecg_transformer"]["num_layers"], 1)
 
 
 if __name__ == "__main__":

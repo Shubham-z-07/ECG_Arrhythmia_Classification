@@ -31,20 +31,18 @@ class ResidualBlock1D(nn.Module):
 class ResidualCNN1D(nn.Module):
     """Compact residual network that learns local ECG morphology."""
 
-    def __init__(self, num_classes: int = 5, base_channels: int = 32, dropout: float = 0.25) -> None:
+    def __init__(self, num_classes: int = 5) -> None:
         super().__init__()
-        if base_channels < 1 or not 0 <= dropout < 1:
-            raise ValueError("CNN channels must be positive and dropout must be in [0, 1).")
         self.features = nn.Sequential(
-            nn.Conv1d(1, base_channels, kernel_size=9, stride=2, padding=4, bias=False),
-            nn.BatchNorm1d(base_channels),
+            nn.Conv1d(1, 32, kernel_size=9, stride=2, padding=4, bias=False),
+            nn.BatchNorm1d(32),
             nn.ReLU(inplace=True),
-            ResidualBlock1D(base_channels, base_channels),
-            ResidualBlock1D(base_channels, base_channels * 2, stride=2),
-            ResidualBlock1D(base_channels * 2, base_channels * 4, stride=2),
+            ResidualBlock1D(32, 32),
+            ResidualBlock1D(32, 64, stride=2),
+            ResidualBlock1D(64, 128, stride=2),
             nn.AdaptiveAvgPool1d(1),
         )
-        self.classifier = nn.Sequential(nn.Flatten(), nn.Dropout(dropout), nn.Linear(base_channels * 4, num_classes))
+        self.classifier = nn.Sequential(nn.Flatten(), nn.Dropout(0.25), nn.Linear(128, num_classes))
 
     def forward(self, values: torch.Tensor) -> torch.Tensor:
         return self.classifier(self.features(values))
@@ -54,15 +52,9 @@ class ECGTransformer(nn.Module):
     """Small encoder Transformer over overlapping learned waveform patches."""
 
     def __init__(
-        self, num_classes: int = 5, d_model: int = 64, max_tokens: int = 96, patch_stride: int = 2,
-        num_layers: int = 2, dropout: float = 0.1,
+        self, num_classes: int = 5, d_model: int = 64, max_tokens: int = 96, patch_stride: int = 2
     ) -> None:
         super().__init__()
-        if d_model < 4 or d_model % 4 or num_layers < 1 or not 0 <= dropout < 1:
-            raise ValueError(
-                "Transformer width must be a positive multiple of four. "
-                "Layer count must be positive, and dropout must be in [0, 1)."
-            )
         self.stem = nn.Conv1d(1, d_model, kernel_size=7, stride=patch_stride, padding=3)
         self.position = nn.Parameter(torch.zeros(1, max_tokens, d_model))
         nn.init.normal_(self.position, std=0.02)
@@ -70,14 +62,14 @@ class ECGTransformer(nn.Module):
             d_model=d_model,
             nhead=4,
             dim_feedforward=d_model * 2,
-            dropout=dropout,
+            dropout=0.1,
             activation="gelu",
             batch_first=True,
             norm_first=True,
         )
         # Keep dropout in the residual and feed-forward paths and allow fused attention.
         encoder_layer.self_attn.dropout = 0.0
-        self.encoder = nn.TransformerEncoder(encoder_layer, num_layers=num_layers, enable_nested_tensor=False)
+        self.encoder = nn.TransformerEncoder(encoder_layer, num_layers=2, enable_nested_tensor=False)
         self.norm = nn.LayerNorm(d_model)
         self.classifier = nn.Sequential(nn.Dropout(0.2), nn.Linear(d_model, num_classes))
 
