@@ -43,6 +43,21 @@ class MorphologyForestTests(unittest.TestCase):
         np.testing.assert_allclose(training[0, 6:8], [1, 2])
         np.testing.assert_allclose(external[0, 6:8], [0, 1])
 
+    def test_hard_example_weighting_shares_the_tree_budget(self):
+        features = np.r_[np.arange(24), np.arange(30, 54)].astype(np.float32)[:, None]
+        labels = np.repeat([0, 1], 24)
+        model = MorphologyRandomForestClassifier(
+            (0,), n_neighbors=1, n_estimators=65, max_samples=0.85,
+            random_state=42, hard_example_strength=5.0,
+        ).fit(features, labels)
+        self.assertEqual(len(model.forest_.estimators_), 32)
+        self.assertEqual(len(model.focused_forest_.estimators_), 33)
+        query = np.array([[0.2], [31.4]], dtype=np.float32)
+        inputs = np.column_stack((query, model._template_features(query)))
+        first = model.forest_.predict_proba(inputs)
+        second = model.focused_forest_.predict_proba(inputs)
+        np.testing.assert_allclose(model.predict_proba(query), (32 * first + 33 * second) / 65)
+
 
 if __name__ == "__main__":
     unittest.main()

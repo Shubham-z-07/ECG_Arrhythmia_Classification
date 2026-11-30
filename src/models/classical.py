@@ -108,6 +108,7 @@ def model_specs(feature_names: list[str] | None = None) -> list[ModelSpec]:
             param_grid=[
                 {"criterion": ["gini"], "max_samples": [0.70]},
                 {"criterion": ["entropy"], "max_samples": [0.85]},
+                {"criterion": ["entropy"], "max_samples": [0.85], "hard_example_strength": [5.0, 9.0]},
             ],
             cv_n_estimators=64,
             tune_class_scores=True,

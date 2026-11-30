@@ -2,7 +2,7 @@
 
 import numpy as np
 from scipy.spatial import cKDTree
-from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.base import BaseEstimator, ClassifierMixin, clone
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.utils.validation import check_is_fitted, validate_data
 
@@ -27,6 +27,7 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
         max_samples: float | None = None,
         n_jobs: int = 1,
         random_state: int | None = None,
+        hard_example_strength: float = 0.0,
     ) -> None:
         self.template_columns = template_columns
         self.search_columns = search_columns
@@ -39,6 +40,12 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
         self.max_samples = max_samples
         self.n_jobs = n_jobs
         self.random_state = random_state
+        self.hard_example_strength = hard_example_strength
+
+    def __setstate__(self, state: dict) -> None:
+        state.setdefault("hard_example_strength", 0.0)
+        state.setdefault("focused_forest_", None)
+        super().__setstate__(state)
 
     def _coordinates(self, x: np.ndarray) -> np.ndarray:
         if not self.search_columns:
@@ -115,6 +122,11 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
         columns = (*self.template_columns, *self.search_columns)
         if min(columns) < 0 or max(columns) >= x.shape[1]:
             raise ValueError("Template column indices are outside the feature matrix.")
+        if not np.isfinite(self.hard_example_strength) or self.hard_example_strength < 0:
+            raise ValueError("Hard-example strength must be finite and nonnegative.")
+        use_focused_trees = self.hard_example_strength > 0
+        if use_focused_trees and self.n_estimators < 2:
+            raise ValueError("Hard-example weighting requires at least two trees.")
 
         self.classes_ = classes
         self.class_score_weights_ = np.ones(len(classes), dtype=np.float64)
@@ -124,8 +136,10 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
         if waveforms is not None:
             self.template_waveforms_ = tuple(waveforms[y == label] for label in classes)
         template_features = self._template_features(coordinates, waveforms, fit_labels=y)
+        features = np.column_stack((x, template_features))
+        initial_trees = self.n_estimators // 2 if use_focused_trees else self.n_estimators
         self.forest_ = RandomForestClassifier(
-            n_estimators=self.n_estimators,
+            n_estimators=initial_trees,
             criterion=self.criterion,
             max_features=self.max_features,
             min_samples_leaf=self.min_samples_leaf,
@@ -133,8 +147,21 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
             max_samples=self.max_samples,
             n_jobs=self.n_jobs,
             random_state=self.random_state,
-        )
-        self.forest_.fit(np.column_stack((x, template_features)), y)
+            oob_score=use_focused_trees,
+        ).fit(features, y)
+        self.focused_forest_ = None
+        if use_focused_trees:
+            # The first set of trees estimates difficulty using rows outside each bootstrap draw.
+            class_columns = np.searchsorted(self.classes_, y)
+            oob_scores = self.forest_.oob_decision_function_
+            confidence = oob_scores[np.arange(len(y)), class_columns]
+            difficulty = np.where(oob_scores.sum(axis=1) > 0, 1 - confidence, 0)
+            strengths = np.where(np.isin(y, (1, 3)), self.hard_example_strength, self.hard_example_strength * 0.4)
+            weights = 1 + strengths * difficulty ** 2
+            next_seed = None if self.random_state is None else (self.random_state + 1) % (2 ** 32)
+            self.focused_forest_ = clone(self.forest_).set_params(
+                n_estimators=self.n_estimators - initial_trees, random_state=next_seed, oob_score=False,
+            ).fit(features, y, sample_weight=weights)
         return self
 
     def predict_proba(self, x: np.ndarray) -> np.ndarray:
@@ -142,7 +169,12 @@ class MorphologyRandomForestClassifier(ClassifierMixin, BaseEstimator):
         x = validate_data(self, x, dtype=np.float32, reset=False)
         waveforms = x[:, self.template_columns] if self.search_columns else None
         template_features = self._template_features(self._coordinates(x), waveforms)
-        probabilities = self.forest_.predict_proba(np.column_stack((x, template_features)))
+        features = np.column_stack((x, template_features))
+        probabilities = self.forest_.predict_proba(features)
+        if self.focused_forest_ is not None:
+            focused = self.focused_forest_.predict_proba(features)
+            fraction = self.focused_forest_.n_estimators / self.n_estimators
+            probabilities = probabilities * (1 - fraction) + focused * fraction
         weighted = probabilities * self.class_score_weights_
         return weighted / weighted.sum(axis=1, keepdims=True)
 

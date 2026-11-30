@@ -14,7 +14,7 @@ The residual 1D CNN led validation with **0.9321 macro F1**. On 21,892 test beat
 |---:|---|---:|---:|---:|---:|
 | 1 | **Residual 1D CNN** | **0.9321** | **0.9266** | **0.9174** | 0.9510 |
 | 2 | XGBoost | 0.9284 | 0.9242 | 0.9024 | **0.9515** |
-| 3 | Random Forest | 0.9237 | 0.9123 | 0.8906 | 0.9409 |
+| 3 | Random Forest | 0.9264 | 0.9143 | 0.8930 | 0.9456 |
 | 4 | ECG Transformer | 0.8703 | 0.8603 | 0.8807 | 0.9091 |
 | 5 | Logistic Regression | 0.8694 | 0.8555 | 0.8106 | 0.8767 |
 | 6 | Linear SVM | 0.8548 | 0.8459 | 0.7986 | 0.8781 |
@@ -114,9 +114,11 @@ Each of the five classes contributes the following measurements.
 4. Nearest distance after comparing full waveform coordinates
 5. Mean of the three closest full-waveform distances
 
-Each training beat is excluded from its own template search. Each cross-validation fold builds its indices from its fit rows. Out-of-fold training predictions tune the minority-class score multipliers for macro F1, with the normal group fixed at 1. The final **256-tree** forest uses entropy splits and bootstrap draws of 85% of the training-set size, selected through training-fold comparisons with a Gini configuration. [Cross-validation tuning](models/metrics/classical_cross_validation_tuning.csv)
+Each training beat is excluded from its own template search. Each cross-validation fold builds its indices from its fit rows. Out-of-fold predictions tune the minority-class score multipliers for macro F1, with the normal group fixed at 1. The final **256-tree** forest uses entropy splits and bootstrap draws of 85% of the training-set size. The training folds select the split criterion and the strength of the reweighting. [Cross-validation tuning](models/metrics/classical_cross_validation_tuning.csv)
 
-Against the CNN, the forest’s paired validation difference is **−0.0084 macro F1** with a 95% interval of **−0.0194 to +0.0016**. [Paired validation comparisons](reports/tables/random_forest_paired_validation.csv)
+The first half of the trees estimates the difficulty of each training beat using predictions from trees whose bootstrap draws excluded it. The second half gives more weight to beats for which those predictions assign low confidence to the true class. The weighting is stronger for supraventricular ectopic and fusion beats. Both halves contribute to the final class probabilities. Training-fold macro F1 selected a weighting strength of **9** over **5**.
+
+Reweighting raised Random Forest macro F1 from **0.9237 to 0.9264** on validation and from **0.9123 to 0.9143** on the same test beats. Against the CNN, the forest’s paired validation difference is **−0.0057 macro F1** with a 95% interval of **−0.0165 to +0.0048**. [Paired validation comparisons](reports/tables/random_forest_paired_validation.csv)
 
 ![Paired validation macro-F1 differences for Random Forest](reports/figures/random_forest_validation_differences.png)
 
