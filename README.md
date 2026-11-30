@@ -1,6 +1,6 @@
-# ECG Arrhythmia Classification Using Signal Processing
+# ECG Arrhythmia Classification with Signal Processing and Machine Learning
 
-This project classifies individual heartbeats from an electrocardiogram (ECG). It compares six models on the same labeled beats to find out how well engineered signal features and learned waveform representations identify five groups of beats.
+The objective is to accurately classify heartbeats from electrocardiogram (ECG) signals using signal processing and machine learning, including deep learning. The project builds one workflow from labeled beat waveforms to predictions for five beat groups.
 
 [Project aim](#project-aim) · [Dataset](#dataset) · [Signal processing](#signal-processing) · [Models](#models) · [Results](#results) · [Run locally](#run-locally)
 
@@ -8,7 +8,7 @@ This project classifies individual heartbeats from an electrocardiogram (ECG). I
 
 An ECG records changes in electrical activity over time. The shape and timing of a heartbeat can help distinguish one type of beat from another. In this project, the dataset supplies one waveform segment per beat, and the classifier assigns that segment to one of five groups.
 
-The main question is **how much do the six models differ when each beat group counts equally?** The experiment uses macro F1 as its main measure because normal-group beats make up most of the dataset. It also examines class-level scores and confusion matrices to show which mistakes contribute to the overall result.
+The goal is to classify beats accurately across all five groups, including the rarer supraventricular ectopic and fusion beats. The classical models learn from features extracted by filters and waveform analysis, and the neural models learn patterns directly from the waveform samples. Comparing all six models on the same beats helps assess how well each approach meets the goal. Macro F1 gives every group equal weight, and per-class scores and confusion matrices show where the predictions go wrong.
 
 ## Dataset
 
@@ -134,7 +134,7 @@ All six models scored above 0.98 F1 on the normal group. The scores vary more on
 
 ## Conclusion
 
-Both engineered features and learned waveform features supported high overall accuracy on this dataset. The differences between models were clearer in macro F1 and on the two rarest beat groups. Using several metrics made it possible to see strengths in detecting different classes even when the overall scores were close.
+The workflow classified held-out ECG beats using both engineered signal features and learned waveform representations. Overall accuracy ranged from 96.93% to 98.67% across the six models. Scores varied more in macro F1 and on the two rarest beat groups. Those results show why accurate arrhythmia classification calls for checking how well the models recognize each group as well as how many beats they classify correctly overall.
 
 The CSVs contain beat labels without patient identifiers, so the evaluation measures performance on held-out beats and leaves performance on unseen patients open. The test set includes 162 fusion beats, which makes its fusion scores particularly sensitive to a small number of predictions.
 
@@ -165,6 +165,8 @@ With saved checkpoints and processed data, regenerate reports and run the projec
 | [`src/features/`](src/features) | Signal processing and feature extraction |
 | [`src/models/`](src/models) and [`src/deep_learning/`](src/deep_learning) | Training, model selection, and evaluation |
 | [`reports/`](reports) and [`models/metrics/`](models/metrics) | Figures, score tables, training logs, and checkpoint metadata |
+
+The notebooks follow the same classification workflow, from understanding the beat data to evaluating the final predictions.
 
 | Notebook | What it covers |
 |:---|:---|
